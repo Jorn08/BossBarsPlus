@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using BossBarsPlus;
 using BTD_Mod_Helper;
 using BTD_Mod_Helper.Extensions;
 using HarmonyLib;
@@ -13,7 +14,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
 
-[assembly: MelonInfo(typeof(BossBarsPlus.BossBarsPlusMod), "Boss Bars+", "1.2.2", "Boss Bars+")]
+[assembly: MelonInfo(typeof(BossBarsPlusMod), ModHelperData.Name, ModHelperData.Version, ModHelperData.RepoOwner)]
 [assembly: MelonGame("Ninja Kiwi", "BloonsTD6")]
 
 namespace BossBarsPlus;

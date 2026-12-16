@@ -12,16 +12,25 @@ If the bars don't all fit on screen, drag the scrollbar to see the rest. With on
 
 ## Installation
 
-1. Follow the [BTD Mod Helper installation guide](https://gurrenm3.github.io/BTD-Mod-Helper/wiki/Install-Guide) to set up MelonLoader and BTD Mod Helper. Launch BTD6 once, check that the **Mods** button appears on the main menu, then close the game.
-2. [Download BossBarsPlus.dll](https://github.com/Jorn08/BossBarsPlus/releases/latest/download/BossBarsPlus.dll) from the [latest release](https://github.com/Jorn08/BossBarsPlus/releases/latest).
-3. Open the `Mods` folder inside your BTD6 installation. It's the folder that contains `Btd6ModHelper.dll`. If you installed an earlier version of Boss Bars+ under a different filename, remove that copy first.
-4. Copy `BossBarsPlus.dll` into `Mods` and start BTD6.
+Follow the [BTD Mod Helper installation guide](https://gurrenm3.github.io/BTD-Mod-Helper/wiki/Install-Guide) to set up MelonLoader and BTD Mod Helper. Launch BTD6 and check that the **Mods** button appears on the main menu. Choose one of the installation methods below.
+
+### Mod Browser
+
+1. Open **Mods** and select **Mod Browser**.
+2. Search for [Boss Bars+](https://gurrenm3.github.io/BTD-Mod-Helper/mod-browser?selected-mod=Jorn08%2FBossBarsPlus&unverified=true) by **Jorn08**. If it doesn't appear, enable **Show Unverified Mod Browser Content** in BTD Mod Helper's settings and refresh the list.
+3. Download the mod and restart BTD6.
+
+### Manual installation
+
+1. Close BTD6 and [download BossBarsPlus.dll](https://github.com/Jorn08/BossBarsPlus/releases/latest/download/BossBarsPlus.dll) from the [latest release](https://github.com/Jorn08/BossBarsPlus/releases/latest).
+2. Open the `Mods` folder inside your BTD6 installation. It's the folder that contains `Btd6ModHelper.dll`. If you installed an earlier version of Boss Bars+ under a different filename, remove that copy first.
+3. Copy `BossBarsPlus.dll` into `Mods` and start BTD6.
 
 ## Build from source
 
 Skip this section if you already have `BossBarsPlus.dll`.
 
-The build uses files from your local game installation. Complete step 1 above so MelonLoader can generate those files, then install a [.NET SDK](https://dotnet.microsoft.com/download) that can build projects targeting `net6.0`.
+The build uses files from your local game installation. Launch BTD6 once with MelonLoader and BTD Mod Helper installed to generate those files, then close the game. Install a [.NET SDK](https://dotnet.microsoft.com/download) that can build projects targeting `net6.0`.
 
 Clone this repository or download and extract its source code. Open PowerShell in the folder containing `BossBarsPlus.csproj` and run the command that matches your installation.
 
@@ -39,7 +48,7 @@ Replace the example path with the folder containing `BloonsTD6.exe`.
 dotnet build -c Release '-p:BloonsTD6=D:\SteamLibrary\steamapps\common\BloonsTD6'
 ```
 
-The build creates `bin/Release/net6.0/BossBarsPlus.dll`. Follow steps 3 and 4 under [Installation](#installation) to try it in the game.
+The build creates `bin/Release/net6.0/BossBarsPlus.dll`. Follow steps 2 and 3 under [Manual installation](#manual-installation) to try it in the game.
 
 ## Testing
 
@@ -62,4 +71,4 @@ The game's boss interface can change between BTD6 versions. Build against the in
 
 ## Releasing a new version
 
-GitHub Actions runs the tests and builds the mod on pull requests and pushes to `main`. To publish an update, set the same new version (`X.Y.Z`) in `BossBarsPlus.csproj` and the `MelonInfo` attribute in `BossBarsPlusMod.cs`. After the checks pass on `main`, the workflow creates a GitHub release with that version as its tag and attaches `BossBarsPlus.dll`. Existing releases stay unchanged.
+GitHub Actions runs the tests and builds the mod on pull requests and pushes to `main`. To publish an update, set the same new version (`X.Y.Z`) in `BossBarsPlus.csproj` and `ModHelperData.cs`. After the checks pass on `main`, the workflow creates a GitHub release with that version as its tag and attaches `BossBarsPlus.dll`. Existing releases stay unchanged.

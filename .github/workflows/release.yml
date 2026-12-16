@@ -32,8 +32,8 @@ jobs:
         run: |
           version=$(dotnet msbuild BossBarsPlus.csproj -getProperty:Version)
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
-             ! grep -Fq "MelonInfo(typeof(BossBarsPlus.BossBarsPlusMod), \"Boss Bars+\", \"$version\"" BossBarsPlusMod.cs; then
-            echo "::error::Set the same X.Y.Z version in BossBarsPlus.csproj and MelonInfo."
+             ! grep -Fq "public const string Version = \"$version\";" ModHelperData.cs; then
+            echo "::error::Set the same X.Y.Z version in BossBarsPlus.csproj and ModHelperData.cs."
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
