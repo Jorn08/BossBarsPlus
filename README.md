@@ -1,4 +1,4 @@
-# Boss Bars+
+# <img src="Icon.png" width="56" alt=""> Boss Bars+
 
 Boss Bars+ is a Bloons TD 6 (BTD6) mod that lets you track several bosses at once. Each boss gets its own health bar with the game's original portrait, skull markers, shields, and animations.
 
@@ -72,3 +72,7 @@ The game's boss interface can change between BTD6 versions. Build against the in
 ## Releasing a new version
 
 GitHub Actions runs the tests and builds the mod on pull requests and pushes to `main`. To publish an update, set the same new version (`X.Y.Z`) in `BossBarsPlus.csproj` and `ModHelperData.cs`. After the checks pass on `main`, the workflow creates a GitHub release with that version as its tag and attaches `BossBarsPlus.dll`. Existing releases stay unchanged.
+
+## License
+
+Boss Bars+ is available under the [MIT License](LICENSE).

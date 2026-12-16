@@ -12,6 +12,8 @@
 
   <ItemGroup>
     <Compile Remove="tests/**/*.cs" />
+    <EmbeddedResource Include="Icon.png" />
+    <EmbeddedResource Include="LICENSE" />
   </ItemGroup>
 
   <ItemGroup>
