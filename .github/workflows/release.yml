@@ -41,6 +41,9 @@ jobs:
       - name: Run regression tests
         run: dotnet run --project tests/BossBarAttachmentRetry.Tests.csproj -c Release
 
+      - name: Run development diagnostics tests
+        run: dotnet run --project tests/BossBarAttachmentRetry.Tests.csproj -c Debug -p:BossBarDiagnostics=true
+
       - name: Get BTD6 58.2 reference assemblies
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,10 +65,22 @@ jobs:
       - name: Build Boss Bars+
         run: dotnet build BossBarsPlus.csproj -c Release -p:BloonsTD6="$GITHUB_WORKSPACE/game"
 
+      - name: Prepare release notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          notes="bin/Release/net6.0/release-notes.md"
+          if [[ -f "docs/releases/$VERSION.md" ]]; then
+            cat "docs/releases/$VERSION.md" > "$notes"
+          fi
+          printf '\nDownload **BossBarsPlus.dll** below and follow the [installation guide](https://github.com/%s/blob/%s/README.md#installation).\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> "$notes"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: BossBarsPlus
-          path: bin/Release/net6.0/BossBarsPlus.dll
+          path: |
+            bin/Release/net6.0/BossBarsPlus.dll
+            bin/Release/net6.0/release-notes.md
           if-no-files-found: error
 
   release:
@@ -93,4 +108,4 @@ jobs:
           fi
           gh release create "$VERSION" BossBarsPlus.dll \
             --target "$GITHUB_SHA" --title "Boss Bars+ $VERSION" \
-            --notes "Track multiple bosses at once in Bloons TD 6. Download **BossBarsPlus.dll** below and follow the [installation guide](https://github.com/$GH_REPO/blob/$GITHUB_SHA/README.md#installation)."
+            --notes-file release-notes.md

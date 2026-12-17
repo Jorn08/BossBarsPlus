@@ -1,64 +1,51 @@
 using System;
-using BossBarsPlus;
+using System.Runtime.CompilerServices;
+using static TestSuite;
 
-Expect("failure retries after cooldown", () =>
-{
-    var retry = new BossBarAttachmentRetry();
-    Check(retry.TryBegin(0f, out var first));
-    retry.Complete(first, false, 0.25f);
-    Check(!retry.TryBegin(1.24f, out _));
-    Check(retry.TryBegin(1.25f, out var next));
-    retry.Complete(next, true, 1.25f);
-    Check(!retry.TryBegin(60f, out _));
-});
+Expect("one click reveals all eight preloaded extras and supports repeated toggles",
+    () => ExpansionRegression.Run(existingGroup: false, clickWhileLoading: false, sorted: false));
+Expect("an early click with existing visibility groups reveals the full page",
+    () => ExpansionRegression.Run(existingGroup: true, clickWhileLoading: true, sorted: false));
+Expect("a resumed HP leader never displays the 15-round countdown",
+    () => ExpansionRegression.Run(existingGroup: false, clickWhileLoading: false, sorted: true));
+Expect("prepared toggles skip renderer snapshots and redundant position writes",
+    () => ExpansionRegression.Run(existingGroup: false, clickWhileLoading: false, sorted: false, diagnostics: true));
+Expect("opening on a replacement's first ready frame defers the map scan",
+    () => ExpansionRegression.ToggleAfterReplacement(opening: true));
+Expect("closing on a replacement's first ready frame defers the map scan",
+    () => ExpansionRegression.ToggleAfterReplacement(opening: false));
 
-Expect("a loading instance times out and stale callbacks are ignored", () =>
-{
-    var retry = new BossBarAttachmentRetry();
-    Check(retry.TryBegin(0f, out var first));
-    Check(!retry.TryBegin(BossBarAttachmentRetry.InitialTimeoutSeconds - 0.01f, out _));
-    Check(retry.TryBegin(BossBarAttachmentRetry.InitialTimeoutSeconds, out var next));
-    Check(!retry.IsCurrent(first));
-    retry.Complete(first, true, BossBarAttachmentRetry.InitialTimeoutSeconds);
-    Check(retry.IsCurrent(next));
-    retry.Complete(next, true, BossBarAttachmentRetry.InitialTimeoutSeconds);
-    Check(!retry.TryBegin(60f, out _));
-});
+Expect("sorting on collapse immediately switches to the correct cached HP leader", ExpansionRegression.SortOnCollapse);
+Expect("ending a match between staging and callback leaves no extra bar", ExpansionRegression.EndDuringLoad);
+Expect("a full page stays visible while switching to an off-page anchor", ExpansionRegression.SortWithOffPageAnchor);
+Expect("an inactive HP image cannot leave a partial row visible", ExpansionRegression.InactiveHpDuringWait);
+Expect("opening on primary death promotes a parked survivor without reloading", ExpansionRegression.PromoteOnDeath);
+Expect("scrolling keeps the old page until the last two bars are ready", ExpansionRegression.ScrollLastPage);
+Expect("cancelled pending handles release on completion without further polling", ExpansionRegression.HeldLoads);
 
-Expect("a six-second callback can complete after the first timeout", () =>
-{
-    var retry = new BossBarAttachmentRetry();
-    Check(retry.TryBegin(0f, out var first));
-    Check(retry.TryBegin(5f, out var next));
-    retry.Complete(first, true, 6f);
-    Check(!retry.TryBegin(10f, out _));
-    Check(retry.IsCurrent(next));
-    retry.Complete(next, true, 11f);
-    Check(!retry.IsCurrent(next));
-    Check(!retry.TryBegin(60f, out _));
-});
+SortingTests.Run();
+MotionTests.Run();
+PagingTests.Run();
+LoadingTests.Run();
+VisibilityTests.Run();
 
-Expect("a destroyed active UI can be recreated", () =>
+internal static class TestSuite
 {
-    var retry = new BossBarAttachmentRetry();
-    Check(retry.TryBegin(0f, out var first));
-    retry.Complete(first, true, 0.25f);
-    retry.LoseUi(2f);
-    Check(!retry.TryBegin(2.99f, out _));
-    Check(retry.TryBegin(3f, out var next));
-    Check(first != next);
-});
-
-static void Expect(string title, Action run)
-{
-    run();
-    Console.WriteLine($"PASS: {title}");
-}
-
-static void Check(bool condition)
-{
-    if (!condition)
+    internal static void Expect(string title, Action run)
     {
-        throw new InvalidOperationException("Regression assertion failed.");
+        try
+        {
+            run();
+            Console.WriteLine($"PASS: {title}");
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"FAIL: {title}", ex);
+        }
+    }
+
+    internal static void Check(bool condition, [CallerArgumentExpression("condition")] string expression = null)
+    {
+        if (!condition) throw new InvalidOperationException($"Failed assertion: {expression}");
     }
 }

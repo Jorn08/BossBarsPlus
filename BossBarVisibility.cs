@@ -1,0 +1,95 @@
+using System;
+using UnityEngine;
+
+namespace BossBarsPlus;
+
+internal static class BossBarVisibility
+{
+    public static CanvasGroup Create(GameObject owner)
+    {
+        var group = owner.AddComponent<CanvasGroup>();
+        if (!group) throw new InvalidOperationException("Unity did not create the boss bar CanvasGroup.");
+        return group;
+    }
+
+    // The loader may already have put a CanvasGroup on this clone. Only
+    // reuse groups on mod-owned clones, never on the game's original bar.
+    public static CanvasGroup ForOwnedBar(GameObject owner)
+    {
+        var existing = owner.GetComponent<CanvasGroup>();
+        return existing ? existing : Create(owner);
+    }
+
+    // The loader may remove or disable a temporary group after the prefab callback.
+    // Reconcile cached rows too, including frames where the grid stays closed.
+    public static CanvasGroup Maintain(GameObject owner, CanvasGroup group, float alpha, bool isAdditional)
+    {
+        if (!group) group = Create(owner);
+        Apply(group, alpha, isAdditional);
+        if (!group.enabled) group.enabled = true;
+        return group;
+    }
+
+    public static void Apply(CanvasGroup group, float alpha, bool isAdditional = false)
+    {
+        var interactive = alpha > 0 && !isAdditional;
+        if (group.blocksRaycasts != interactive)
+        {
+            group.blocksRaycasts = interactive;
+        }
+        if (group.interactable != interactive)
+        {
+            group.interactable = interactive;
+        }
+        if (group.alpha != alpha)
+        {
+            group.alpha = alpha;
+        }
+    }
+}
+
+// One owner per native request. Only its operation result may be hidden.
+// A cancelled operation can still finish after its menu coroutine was stopped.
+internal sealed class BossBarLoad
+{
+    private readonly Action<GameObject> destroy;
+    private readonly Func<GameObject, CanvasGroup> hide;
+    private CanvasGroup group;
+    private bool cancelled;
+    internal GameObject Instance { get; private set; }
+
+    internal BossBarLoad(Func<GameObject, CanvasGroup> hide, Action<GameObject> destroy)
+    {
+        this.hide = hide;
+        this.destroy = destroy;
+    }
+
+    internal void Observe(GameObject instance)
+    {
+        if (!instance || Instance || !instance.scene.IsValid()) return;
+        Instance = instance;
+        if (cancelled) destroy(instance);
+        else group = hide(instance);
+    }
+
+    internal void Cancel()
+    {
+        if (cancelled) return;
+        cancelled = true;
+        if (Instance != null) destroy(Instance);
+    }
+
+    internal CanvasGroup Claim(GameObject instance)
+    {
+        if (!Instance || cancelled) return null;
+        // The operation result and callback can be different managed wrappers
+        // for the same Unity object. Destroying one destroys both.
+        if (!instance || Instance.GetInstanceID() != instance.GetInstanceID())
+        {
+            Cancel();
+            return null;
+        }
+        Instance = null;
+        return group;
+    }
+}

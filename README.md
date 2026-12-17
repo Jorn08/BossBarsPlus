@@ -6,9 +6,24 @@ Boss Bars+ is a Bloons TD 6 (BTD6) mod that lets you track several bosses at onc
 
 ## How to use Boss Bars+
 
-When multiple bosses are on the map, click the **blue button** to the right of the main health bar. The other bosses' bars appear below it. Click the button again to hide them.
+In BTD Mod Helper's mod settings, select **Boss Bars+** and adjust **Boss Bar Size** (50–125%). Try 75% to fit more bars on screen. Set it to 100% to restore the original size.
 
-If the bars don't all fit on screen, drag the scrollbar to see the rest. With only one boss on the map, there are no extra bars to show.
+Use **Boss Bar Opacity** to make all bars more transparent. At 100% (default) the bars are fully opaque. At 0% the bars disappear. The blue button and scrollbar stay visible at their normal opacity.
+
+When multiple bosses are on the map, click the **blue button** to expand the grid. Click it again to collapse the grid to one bar.
+
+Use **Boss Bar Sorting** to choose which boss appears first.
+
+| Option | First boss shown |
+| --- | --- |
+| Spawn Order (default) | Oldest active boss, using the lowest object ID |
+| Track Progress | Furthest along its own path by percentage |
+| Lowest HP First | Fewest remaining hit points |
+| Highest HP First | Most remaining hit points |
+
+The order updates every 0.2 seconds. Ties use spawn order. The first boss stays visible when collapsed or scrolling. At 75% size or smaller, the grid uses two columns when there's room. Read each row from left to right, starting at the top.
+
+Position changes take 0.22 seconds. During an overtake the bar moving back briefly fades to keep the advancing bar readable. Prepared bars pause their updates while hidden and resume when you open the grid. If a bar is still loading, you can scroll to other pages.
 
 ## Installation
 
@@ -50,12 +65,38 @@ dotnet build -c Release '-p:BloonsTD6=D:\SteamLibrary\steamapps\common\BloonsTD6
 
 The build creates `bin/Release/net6.0/BossBarsPlus.dll`. Follow steps 2 and 3 under [Manual installation](#manual-installation) to try it in the game.
 
-## Testing
+<details>
+<summary>Developer builds with diagnostics</summary>
 
-The automated tests check how the mod handles delayed or failed attempts to load a health bar. You can run them from the project folder with the .NET SDK alone, even without BTD6 installed.
+Release builds always exclude the diagnostics setting, detailed logging and timing code. A saved value from a development build has no effect on a release. To include diagnostics, explicitly enable them in a Debug build.
 
 ```powershell
-dotnet run --project tests/BossBarAttachmentRetry.Tests.csproj
+dotnet build -c Debug -p:BossBarDiagnostics=true
+```
+
+Install `bin/Debug/net6.0/BossBarsPlus.dll` for local testing.
+
+In this build, **Boss Bar Diagnostics** is off by default. To troubleshoot a missing button or overlapping bars, turn it on in Mod Helper, spawn three bosses, open the grid, close it, then reopen it. Search `MelonLoader/Latest.log` for `[BB+]` before launching the game again. You can turn logging off in Mod Helper.
+
+With diagnostics enabled, look for a `click` summary on the next frame. `appliedFrame` identifies the frame that applied the change. `wasReady` and `ready` describe the page before and after the click. `displayed` counts extra bars. Detailed layout snapshots sample up to three extras to limit renderer queries.
+
+- `scan` records whether a map scan was idle, scheduled, deferred by one frame, or urgent. A routine scan can wait while a replacement finishes. A lost primary or sort change still triggers an immediate scan.
+- `hudMs` measures the mod's HUD work. The breakdown covers checks, scanning and sorting, finding the game UI, primary setup, measurement, page preparation, layout, parking, resuming and placement. `resumed` counts parked bars resumed during placement. `resumeMs` includes their immediate native updates and is excluded from `placeMs`.
+- `nextDeltaMs` is Unity's frame interval, which includes other game work. The phase timings describe CPU work in the HUD callback and cannot establish the total time from input to display.
+
+Other layout changes can produce detailed snapshots. The `sort mode` entry lists visible boss IDs in display order, with path percentages or current HP when applicable. The anchor supplies the layout origin and can differ from the leader. Compare `applied` immediately after layout with `before` on later frames, before the next layout pass. Coordinates are in the controls' canvas. Cell 0 is the first visible slot and -1 indicates a hidden bar. Compare `requested` with the group's alpha and the HP image's `inheritedAlpha`. A `visibility-changed` entry records the first unexpected change for that UI instance.
+
+</details>
+
+## Testing
+
+The automated tests cover sorting, paging, animation, visibility, diagnostic limits, and delayed or cancelled loads. You can run them from the project folder with the .NET SDK alone, even without BTD6 installed.
+
+The expansion regression runs the mod's click handler, native bar loading and layout code with simulated Unity objects. It checks a nine-boss grid at 60% size and 70% opacity, including clicks during loading, repeated toggles, and the next-boss countdown. A 40-boss scenario checks both directions of the toggle when a replacement first becomes usable, including scan timing and the number of visible bars. The tests also check that the measured phases add up and that changing the sort order on collapse immediately shows the correct leader. Additional scenarios scroll to the last page, change the sort order with the original bar off screen, lose an HP image, promote a parked survivor and cancel pending loads. The simulated handles record requests for release. Actual Addressables cleanup, Harmony patches, rendering and input still require in-game verification.
+
+```powershell
+dotnet run --project tests/BossBarAttachmentRetry.Tests.csproj -c Release
+dotnet run --project tests/BossBarAttachmentRetry.Tests.csproj -c Debug -p:BossBarDiagnostics=true
 ```
 
 <details>
@@ -63,8 +104,8 @@ dotnet run --project tests/BossBarAttachmentRetry.Tests.csproj
 
 The game's boss interface can change between BTD6 versions. Build against the installation you plan to test.
 
-- **Scrolling and collapsing.** Spawn more bosses than fit on screen. Scroll in both directions, then collapse and reopen the list. Only visible rows should stay active. Collapsing the list should release all extra bars, and reopening it should show the current bosses.
-- **Switching the main boss.** With at least three bosses active, expand the list. Switch the main bar from boss A to boss B while A is still alive. A should immediately appear in the list, and B should appear only in the main bar.
+- **Scrolling and collapsing.** Spawn more bosses than fit on screen. Scroll in both directions, then collapse and reopen the list. Cached rows should be invisible and ignore clicks while collapsed. Reopening should show the current bosses.
+- **Sorting and promotion.** In solo Sandbox, spawn Bloonarius, Vortex and Lych. Switch between Lowest HP First and Highest HP First. Verify the leader against the displayed HP values with the grid open and closed. Defeat the first boss spawned while the grid is open. The next leader should appear once and the other bars should remain visible. Repeat with enough bosses to scroll to the last page.
 - **Delayed loading.** In a debug session, make the first attempt to load a bar return no usable `BossUI`. Keep the boss alive and check that a later attempt restores the bar. If it's the fallback main bar, the blue button should return too. End a match while a bar is loading and check that a late callback cannot add it to the old match.
 
 </details>

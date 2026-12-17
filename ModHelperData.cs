@@ -3,8 +3,8 @@ namespace BossBarsPlus;
 public static class ModHelperData
 {
     public const string Name = "Boss Bars+";
-    public const string Description = "Track multiple bosses at once. Click the blue button beside the main health bar to show or hide extra bars with portraits, skull markers and shields.";
-    public const string Version = "1.2.2";
+    public const string Description = "Track multiple bosses at once. Use the blue button to expand the grid. Adjust bar size and opacity in Mod Helper and sort by spawn order, track progress or remaining HP.";
+    public const string Version = "1.3.0";
     public const string WorksOnVersion = "58.2";
     public const string RepoOwner = "Jorn08";
     public const string RepoName = "BossBarsPlus";

@@ -34,6 +34,27 @@ internal sealed class BossBarAttachmentRetry
 
     internal bool IsCurrent(int attempt) => state == State.Loading && attempt == generation;
 
+    // Native initialization can fail on a later frame, outside the call to StartCoroutine.
+    internal static System.Collections.IEnumerator Initialize(
+        System.Collections.IEnumerator routine, System.Action<System.Exception> failed)
+    {
+        while (true)
+        {
+            object current;
+            try
+            {
+                if (!routine.MoveNext()) yield break;
+                current = routine.Current;
+            }
+            catch (System.Exception error)
+            {
+                failed(error);
+                yield break;
+            }
+            yield return current;
+        }
+    }
+
     internal void Complete(int attempt, bool success, float now)
     {
         if (!IsCurrent(attempt))

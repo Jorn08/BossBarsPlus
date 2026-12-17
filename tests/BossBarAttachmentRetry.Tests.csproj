@@ -4,8 +4,22 @@
     <TargetFramework>net6.0</TargetFramework>
     <RollForward>Major</RollForward>
     <LangVersion>10.0</LangVersion>
+    <DefineConstants Condition="'$(Configuration)' == 'Debug' and '$(BossBarDiagnostics)' == 'true'">$(DefineConstants);BOSS_BAR_DIAGNOSTICS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../BossBarsPlusMod.Settings.cs" Link="BossBarsPlusMod.Settings.cs" />
+    <Compile Include="../BossBarPage.cs" Link="BossBarPage.cs" />
+    <Compile Include="../BossBarTransform.cs" Link="BossBarTransform.cs" />
+    <Compile Include="../BossBarsPlusMod.cs" Link="BossBarsPlusMod.cs" />
+    <Compile Include="../NativeBossBar.Loading.cs" Link="NativeBossBar.Loading.cs" />
+    <Compile Include="../NativeBossBar.cs" Link="NativeBossBar.cs" />
+    <Compile Include="../ModHelperData.cs" Link="ModHelperData.cs" />
+    <Compile Include="../BossBarLayout.cs" Link="BossBarLayout.cs" />
+    <Compile Include="../BossBarLogBudget.cs" Link="BossBarLogBudget.cs" />
+    <Compile Include="../BossBarToggleTiming.cs" Link="BossBarToggleTiming.cs" />
+    <Compile Include="../BossBarTrace.cs" Link="BossBarTrace.cs" />
+    <Compile Include="../BossBarMotion.cs" Link="BossBarMotion.cs" />
+    <Compile Include="../BossBarVisibility.cs" Link="BossBarVisibility.cs" />
     <Compile Include="../BossBarAttachmentRetry.cs" Link="BossBarAttachmentRetry.cs" />
   </ItemGroup>
 </Project>
