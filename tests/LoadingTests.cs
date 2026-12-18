@@ -7,6 +7,32 @@ internal static class LoadingTests
 {
     internal static void Run()
     {
+        Expect("cancellation after a claim cannot read or destroy the transferred operation", () =>
+        {
+            var clone = new UnityEngine.GameObject();
+            var handle = new UnityEngine.ResourceManagement.AsyncOperations.AsyncOperationHandle<UnityEngine.GameObject>
+                { Result = clone };
+            var request = new BossBarLoad(BossBarVisibility.ForOwnedBar, UnityEngine.Object.Destroy, () => handle);
+            request.Observe();
+            Check(request.Claim(clone));
+            request.Cancel();
+            Check(handle.Polls == 1 && clone);
+        });
+
+        Expect("only a known menu iterator can expose the yielded or stored operation", () =>
+        {
+            Check(UiRequestHandle.Bind(new Il2CppSystem.Collections.IEnumerator()) == null);
+            var routine = new Il2CppAssets.Scripts.Unity.UI_New.InGame.InGame.MenuRoutine();
+            var read = UiRequestHandle.Bind(routine);
+            Check(read != null && read() == null);
+            var handle = new UnityEngine.ResourceManagement.AsyncOperations.AsyncOperationHandle<UnityEngine.GameObject>();
+            routine.Current = handle;
+            Check(read() == handle);
+            routine.Current = null;
+            routine.Operation = handle;
+            Check(read() == handle);
+        });
+
         Expect("a staged clone is claimed by Unity ID without destroying it or touching the source asset", () =>
         {
             var asset = new UnityEngine.GameObject { scene = new(false) };

@@ -3,7 +3,6 @@ using BTD_Mod_Helper.Api.Components;
 using BTD_Mod_Helper.Api.Enums;
 using BTD_Mod_Helper.Extensions;
 using Il2CppAssets.Scripts.Unity.UI_New.InGame.Races;
-using Il2CppInterop.Runtime;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.UI;
@@ -15,7 +14,6 @@ internal sealed class BossBarControls : IDisposable
 {
     private const float ButtonRadius = 19;
     private const float ButtonGap = 14;
-    private static readonly Vector2 Center = new(0.5f, 0.5f);
     private static readonly Color LightBlue = new Color32(97, 187, 255, 255);
     private static readonly Color TrackBlue = new Color32(25, 55, 90, 245);
 
@@ -31,32 +29,27 @@ internal sealed class BossBarControls : IDisposable
     public BossBarControls(Canvas canvas, Action onToggle, Action<float> onScroll, bool insideBar)
     {
         Canvas = canvas;
-        root = CreateRect("Boss Bars+ - Controls", canvas.transform);
-        if (insideBar)
-        {
-            // Some prefabs only provide a canvas inside the boss UI.
-            root.gameObject.AddComponent<CanvasGroup>().ignoreParentGroups = true;
-        }
-        Stretch(root);
+        var panel = canvas.gameObject.AddModHelperPanel(new Info("Boss Bars+ - Controls", InfoPreset.FillParent));
+        root = panel.RectTransform;
+        // A nested canvas must keep the controls clickable even at 0% opacity.
+        if (insideBar) root.gameObject.AddComponent<CanvasGroup>().ignoreParentGroups = true;
 
-        button = CreateRect("Boss toggle position", root);
+        button = panel.AddPanel(new Info("Boss toggle position")).RectTransform;
         var nativeButton = button.gameObject.AddButton(new Info("Toggle additional bosses", 2 * ButtonRadius),
             VanillaSprites.BlueBtnCircleSmall, onToggle);
         ToggleButton = nativeButton.Button;
-        arrow = CreateRect("Arrow", nativeButton.RectTransform);
-        arrow.sizeDelta = Vector2.one * 19;
-        var arrowImage = AddImage(arrow, Color.white);
-        arrowImage.preserveAspect = true;
-        arrowImage.SetSprite(VanillaSprites.NextArrowSmall);
+        var icon = nativeButton.AddImage(new Info("Arrow", 19f), VanillaSprites.NextArrowSmall);
+        icon.Image.raycastTarget = false;
+        icon.Image.preserveAspect = true;
+        arrow = icon.RectTransform;
 
-        scrollTrack = CreateRect("Scroll additional bosses", root);
-        scrollTrack.pivot = new Vector2(0.5f, 1);
-        AddImage(scrollTrack, TrackBlue, raycast: true);
-        var slidingArea = CreateRect("Sliding area", scrollTrack);
-        Stretch(slidingArea);
-        var handle = CreateRect("Scroll thumb", slidingArea);
-        Stretch(handle);
-        var handleImage = AddImage(handle, LightBlue, raycast: true);
+        var track = panel.AddPanel(new Info("Scroll additional bosses") { Pivot = new Vector2(0.5f, 1) });
+        scrollTrack = track.RectTransform;
+        track.gameObject.AddComponent<Image>().color = TrackBlue;
+        var area = track.AddPanel(new Info("Sliding area", InfoPreset.FillParent));
+        var handle = area.AddPanel(new Info("Scroll thumb", InfoPreset.FillParent)).RectTransform;
+        var handleImage = handle.gameObject.AddComponent<Image>();
+        handleImage.color = LightBlue;
         scrollbar = scrollTrack.gameObject.AddComponent<Scrollbar>();
         scrollbar.direction = Scrollbar.Direction.BottomToTop;
         scrollbar.handleRect = handle;
@@ -74,10 +67,7 @@ internal sealed class BossBarControls : IDisposable
 
     public void SetVisible(bool visible)
     {
-        if (root && root.gameObject.activeSelf != visible)
-        {
-            root.gameObject.SetActive(visible);
-        }
+        if (root && root.gameObject.activeSelf != visible) root.gameObject.SetActive(visible);
     }
 
     public (Vector3 Across, Vector3 Down, int Columns, int Rows) Measure(
@@ -135,55 +125,20 @@ internal sealed class BossBarControls : IDisposable
     public void SetScrollRange(int lastStart, int start, int visibleCount, int count)
     {
         var visible = lastStart > 0 && visibleCount > 0;
-        if (scrollTrack.gameObject.activeSelf != visible)
-        {
-            scrollTrack.gameObject.SetActive(visible);
-        }
-        if (visible)
-        {
-            scrollbar.size = (float)visibleCount / count;
-            scrollbar.SetValueWithoutNotify(1 - (float)start / lastStart);
-        }
+        if (scrollTrack.gameObject.activeSelf != visible) scrollTrack.gameObject.SetActive(visible);
+        if (!visible) return;
+        scrollbar.size = (float)visibleCount / count;
+        scrollbar.SetValueWithoutNotify(1 - (float)start / lastStart);
     }
 
     public void Dispose()
     {
-        if (root)
-        {
-            Object.Destroy(root.gameObject);
-        }
+        if (root) Object.Destroy(root.gameObject);
     }
 
     private float HeightInCanvas(RectTransform rect)
     {
         var height = root.InverseTransformVector(rect.TransformVector(Vector3.up * rect.rect.height));
         return Mathf.Abs(height.y);
-    }
-
-    private static RectTransform CreateRect(string name, Transform parent)
-    {
-        var node = new GameObject(name, Il2CppType.Of<RectTransform>());
-        var rect = node.GetComponent<RectTransform>();
-        rect.SetParent(parent, false);
-        rect.anchorMin = Center;
-        rect.anchorMax = Center;
-        rect.sizeDelta = Vector2.zero;
-        return rect;
-    }
-
-    private static void Stretch(RectTransform rect)
-    {
-        rect.anchorMin = Vector2.zero;
-        rect.anchorMax = Vector2.one;
-        rect.offsetMin = Vector2.zero;
-        rect.offsetMax = Vector2.zero;
-    }
-
-    private static Image AddImage(RectTransform rect, Color color, bool raycast = false)
-    {
-        var image = rect.gameObject.AddComponent<Image>();
-        image.color = color;
-        image.raycastTarget = raycast;
-        return image;
     }
 }

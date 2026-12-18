@@ -21,7 +21,7 @@ public sealed partial class BossBarsPlusMod
     partial void TraceBeforeLayout();
     partial void TraceScan(bool urgent, bool due);
     partial void TraceAfterPrimary();
-    partial void TraceAfterScan();
+    partial void TraceAfterScan(bool discover);
     partial void TraceAfterFindUi();
     partial void TraceAfterMeasure();
     partial void TraceAfterPage();
@@ -55,7 +55,13 @@ public sealed partial class BossBarsPlusMod
     }
 
     partial void TraceAfterPrimary() => trace.Timing?.End(Stage.Primary);
-    partial void TraceAfterScan() => trace.Timing?.End(Stage.Scan);
+    partial void TraceAfterScan(bool discover)
+    {
+        if (trace.Timing is not { } timing) return;
+        timing.Discovery = discover;
+        timing.End(Stage.Scan);
+    }
+
     partial void TraceAfterFindUi() => trace.Timing?.End(Stage.FindUi);
     partial void TraceAfterMeasure() => trace.Timing?.End(Stage.Measure);
     partial void TraceAfterPage() => trace.Timing?.End(Stage.Page);
@@ -73,13 +79,13 @@ public sealed partial class BossBarsPlusMod
     partial void TraceOrder(bool changed, bool toggled, uint primaryId, int first)
     {
         if (changed && !toggled && BossBarTrace.Enabled)
-            trace.Order(activeBosses, motionIds, sortMode, primaryId, first);
+            trace.Order(roster.Active, motionIds, sortMode, primaryId, first);
     }
 
     partial void TraceLayout(uint primaryId, int columns)
     {
         if (BossBarTrace.Enabled && trace.Changed(new BossBarTrace.State(mainBar.GetInstanceID(),
-                primaryId, activeBosses.Count, expanded, grid.Ready, motionIds.Count - 1, columns,
+                primaryId, roster.Active.Count, expanded, grid.Ready, motionIds.Count - 1, columns,
                 firstRow, BossBarSize, BossBarOpacity, controls.ToggleButton.GetInstanceID(),
                 controls.ToggleButton.isActiveAndEnabled)))
         {

@@ -1,8 +1,7 @@
 using System.Collections.Generic;
-using Il2CppAssets.Scripts.Simulation.Bloons;
 using Il2CppAssets.Scripts.Unity.UI_New.InGame;
 using UnityEngine;
-using static BossBarsPlus.BossBarsPlusMod;
+using static BossBarsPlus.BossRoster;
 
 namespace BossBarsPlus;
 
@@ -13,7 +12,6 @@ internal sealed class BossBarPage
     private int anchorCell;
     private readonly Dictionary<uint, NativeBossBar> extraBars = new();
     private readonly HashSet<uint> retainedIds = new();
-    private readonly List<uint> obsoleteIds = new();
     private List<NativeBossBar> preparedBars = new();
     private List<NativeBossBar> displayedBars = new();
     internal bool Ready { get; private set; }
@@ -60,9 +58,9 @@ internal sealed class BossBarPage
         }
     }
 
-    internal void Prepare(InGame game, List<Bloon> orderedBosses, uint primaryId, int first,
-        int capacity, bool expanded)
+    internal void Prepare(InGame game, BossRoster roster, uint primaryId, int first, int capacity, bool expanded)
     {
+        var orderedBosses = roster.Active;
         var count = System.Math.Min(orderedBosses.Count - first, capacity);
         // Keep only one page warm. Spread native instantiation over frames, never
         // allocating an entire page in the button callback.
@@ -73,28 +71,42 @@ internal sealed class BossBarPage
         NativeBossBar leader = null;
         for (var cell = 0; cell < count; cell++)
         {
-            var boss = orderedBosses[BossBarLayout.RankAt(cell, first)];
-            if (!IsActiveBoss(boss)) continue;
-            var id = boss.Id.Raw;
+            var (boss, rank) = orderedBosses[BossBarLayout.RankAt(cell, first)];
+            if (!IsActiveBoss(boss) || boss.Id.Raw != rank.Id) continue;
+            var id = rank.Id;
             if (id == primaryId)
             {
                 // The old page still owns anchorCell until the entire page commits.
                 nextAnchor = preparedBars.Count;
                 continue;
             }
-            retainedIds.Add(id);
-            if (!extraBars.TryGetValue(id, out var bar) || !bar.HasActiveTarget)
+            if (roster.IsPending(id)) continue;
+            if (!extraBars.TryGetValue(id, out var bar) || !bar.Targets(boss))
             {
-                if (budget == 0) continue;
+                if (budget == 0)
+                {
+                    retainedIds.Add(id);
+                    continue;
+                }
                 budget--;
                 bar?.Dispose();
                 bar = new NativeBossBar(game, boss, isAdditional: true);
                 extraBars[id] = bar;
             }
+            // A live-looking wrapper may already be absent from the bridge.
+            // Never start a load for it, even on the first frame of a new page.
+            if (!bar.HasActiveTarget)
+            {
+                roster.MissingTarget(boss, Time.unscaledTime);
+                continue;
+            }
+            retainedIds.Add(id);
             if (bar.Prepare())
             {
                 preparedBars.Add(bar);
-                if (cell == 0) leader = bar;
+                // If rank one just vanished, use the next live boss immediately.
+                // A scrolled page skips ranks, so only its pinned cell qualifies.
+                if (cell == 0 || (first == 0 && nextAnchor < 0 && retainedIds.Count == 1)) leader = bar;
             }
         }
 
@@ -133,14 +145,10 @@ internal sealed class BossBarPage
             }
         }
         preparedBars.Clear();
-        obsoleteIds.Clear();
-        foreach (var id in extraBars.Keys)
+        foreach (var (id, bar) in extraBars)
         {
-            if (!retainedIds.Contains(id)) obsoleteIds.Add(id);
-        }
-        foreach (var id in obsoleteIds)
-        {
-            extraBars[id].Dispose();
+            if (retainedIds.Contains(id)) continue;
+            bar.Dispose();
             extraBars.Remove(id);
         }
     }

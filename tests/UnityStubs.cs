@@ -24,12 +24,16 @@ namespace UnityEngine
         public bool destroyed { get => instance.isDestroyed; set => instance.isDestroyed = value; }
         public static implicit operator bool(Object obj) => obj != null && !obj.destroyed;
         public static void Destroy(Object obj) => obj.destroyed = true;
+        public static int SceneSearches;
         public static T[] FindObjectsByType<T>(FindObjectsInactive _, FindObjectsSortMode __)
-            => new[] { (T)(object)BossUI.Original };
+        {
+            SceneSearches++;
+            return new[] { (T)(object)BossUI.Original };
+        }
         public T TryCast<T>() where T : class => this as T;
     }
 
-    public enum FindObjectsInactive { Exclude }
+    public enum FindObjectsInactive { Exclude, Include }
     public enum FindObjectsSortMode { None }
     public record struct Scene(bool Valid) { public bool IsValid() => Valid; }
 
@@ -55,6 +59,7 @@ namespace UnityEngine
         {
             if (GetComponent<T>() || !native) return null;
             var component = new T();
+            if (component is Behaviour behaviour) behaviour.gameObject = native;
             components[typeof(T)] = component;
             return component;
         }
@@ -62,6 +67,8 @@ namespace UnityEngine
 
     public class Behaviour : Object
     {
+        public Behaviour() { }
+        protected Behaviour(Behaviour source) : base(source) => gameObject = source.gameObject;
         public bool enabled = true;
         public bool isActiveAndEnabled => enabled && this;
         public GameObject gameObject = new();
@@ -110,7 +117,9 @@ namespace UnityEngine
         public Vector3 TransformVector(Vector3 v) => v;
         public Vector3 InverseTransformVector(Vector3 v) => v;
         public bool IsChildOf(RectTransform _) => false;
-        public T GetComponent<T>() where T : class => null;
+        public UnityEngine.UI.GraphicRaycaster Raycaster;
+        public T GetComponentInParent<T>(bool includeInactive) where T : class =>
+            Raycaster as T ?? parent?.GetComponentInParent<T>(includeInactive);
     }
 }
 
@@ -138,16 +147,18 @@ namespace UnityEngine.UI
     public sealed class Image : Graphic
     {
         private static readonly Canvas Root = new();
-        public T GetComponentInParent<T>() where T : class => Root as T;
+        public T GetComponentInParent<T>(bool includeInactive = false) where T : class =>
+            transform.GetComponentInParent<T>(includeInactive) ?? Root as T;
     }
 }
 
 namespace UnityEngine.ResourceManagement.AsyncOperations
 {
-    public sealed class AsyncOperationHandle<T>
+    public sealed class AsyncOperationHandle<T> : UnityEngine.Object
     {
         public T Result;
-        public bool IsValid() => true;
+        public bool Valid = true;
+        public bool IsValid() => Valid;
         public int Polls, ReleasesOnCompletion;
         public bool Complete = true;
         public bool IsDone { get { Polls++; return Complete; } }

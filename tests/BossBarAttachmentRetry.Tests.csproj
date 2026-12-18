@@ -9,11 +9,13 @@
   <ItemGroup>
     <Compile Include="../BossBarsPlusMod.Settings.cs" Link="BossBarsPlusMod.Settings.cs" />
     <Compile Include="../BossBarPage.cs" Link="BossBarPage.cs" />
+    <Compile Include="../BossRoster.cs" Link="BossRoster.cs" />
     <Compile Include="../BossBarTransform.cs" Link="BossBarTransform.cs" />
     <Compile Include="../BossBarsPlusMod.cs" Link="BossBarsPlusMod.cs" />
     <Compile Include="../NativeBossBar.Loading.cs" Link="NativeBossBar.Loading.cs" />
     <Compile Include="../NativeBossBar.cs" Link="NativeBossBar.cs" />
     <Compile Include="../ModHelperData.cs" Link="ModHelperData.cs" />
+    <Compile Include="../BossHealAnimation.cs" Link="BossHealAnimation.cs" />
     <Compile Include="../BossBarLayout.cs" Link="BossBarLayout.cs" />
     <Compile Include="../BossBarLogBudget.cs" Link="BossBarLogBudget.cs" />
     <Compile Include="../BossBarToggleTiming.cs" Link="BossBarToggleTiming.cs" />

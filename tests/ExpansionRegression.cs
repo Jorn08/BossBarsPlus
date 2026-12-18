@@ -34,20 +34,36 @@ internal static class ExpansionRegression
             UnityEngine.UI.Renderer.Reads = 0;
         }
 
-        public void Step(float seconds = 1f / 60)
+        public void ModelUpdated(int index)
+        {
+            var bloon = Game.bridge.Bosses[index];
+            mod.OnBloonModelUpdated(bloon, bloon.bloonModel);
+        }
+
+        public void Restart() => mod.OnRestart();
+
+        public void Step(float seconds = 1f / 60, bool expectButton = true, string warning = null)
         {
             Time.frameCount++;
             Time.unscaledTime += seconds;
             Time.unscaledDeltaTime = seconds;
-            while (Game.Callbacks.TryDequeue(out var complete)) complete();
+            if (!Game.HoldLoads)
+                while (Game.Callbacks.TryDequeue(out var complete)) complete();
             foreach (var ui in Game.Spawned)
                 if (ui.gameObject && ui.enabled) ui.Update();
             mod.OnLateUpdate();
 #if !BOSS_BAR_DIAGNOSTICS
             Check(MelonLogger.Messages.Count == 0 && UnityEngine.UI.Renderer.Reads == 0);
 #endif
+            if (warning != null)
+            {
+                Check(MelonLogger.Warnings.Single().Contains(warning));
+                MelonLogger.Warnings.Clear();
+            }
             if (MelonLogger.Warnings.Count > 0) throw new Exception(MelonLogger.Warnings[0]);
-            Check(BossBarControls.Current.ToggleButton.isActiveAndEnabled);
+            var buttonVisible = BossBarControls.Current is { IsAlive: true } controls &&
+                controls.ToggleButton.isActiveAndEnabled;
+            Check(buttonVisible == expectButton);
         }
 
         public void Dispose()
@@ -63,6 +79,428 @@ internal static class ExpansionRegression
 
     private static bool Visible(BossUI ui) =>
         ui.gameObject && ui.gameObject.GetComponent<CanvasGroup>().alpha > 0;
+
+    public static void MissingFirstTarget()
+    {
+        using var match = new Match(2, diagnostics: false);
+        var game = match.Game;
+        match.Main.enabled = false;
+        game.FactoryBosses = new(game.bridge.Bosses);
+        game.bridge.Bosses.RemoveAt(0);
+        match.Step(expectButton: false);
+        Check(game.Spawned.Count == 1);
+        match.Step(0.21f);
+        match.Step(0.21f);
+        Check(Visible(game.Spawned.Single()) && game.Routines.Count == 1);
+    }
+
+    public static void BridgeBeforeFactory()
+    {
+        using var match = new Match(1, diagnostics: false);
+        var game = match.Game;
+        match.Step();
+        game.FactoryBosses = new(game.bridge.Bosses);
+        game.bridge.Bosses.Add(new() { Id = new(2) });
+        match.ModelUpdated(1);
+        match.Step(0.21f);
+        var extra = game.Spawned.Single();
+        match.Step();
+        match.Step();
+        BossBarControls.Current.Click();
+        match.Step();
+        Check(Visible(extra));
+        match.Step(0.21f);
+        Check(game.Scans == 3 && Visible(extra));
+        game.FactoryBosses.Add(game.bridge.Bosses[1]);
+        match.Step(5.1f);
+        Check(Visible(extra) && game.Routines.Count == 1);
+    }
+
+    public static void HealDuringArrival() => HealDuringArrival(false);
+
+    public static void DirectHealDuringArrival() => HealDuringArrival(true);
+
+    private static void HealDuringArrival(bool direct)
+    {
+        using var match = new Match(2, diagnostics: false);
+        var game = match.Game;
+        BossBarsPlusMod.BossBarSorting.Value = BossSortMode.LowestHp;
+        game.bridge.Bosses[0].Health = 1000;
+        for (int i = 0; i < 5; i++) match.Step();
+        BossBarControls.Current.Click();
+        match.Step();
+        // The new arrival takes the second slot while its occupant slides away.
+        game.bridge.Bosses.Add(new() { Id = new(3), Health = 5000 });
+        match.ModelUpdated(2);
+        match.Step(0.21f);
+        var arrival = game.Spawned[1];
+        var boss = arrival.TargetBloon = game.bridge.Bosses[2];
+        match.Step();
+        match.Step();
+        Check(!Visible(arrival) && !BossHealAnimation.AllowNativeHeal(arrival));
+        if (direct)
+        {
+            boss.Health = 4800;
+            match.Step();
+            boss.Health = 4900;
+        }
+        else
+        {
+            boss.SetHealth(5100);
+            boss.SetHealth(4900);
+        }
+        match.Step();
+        Check(!Visible(arrival) && arrival.HealAmount == 0);
+        match.Step(0.25f);
+        Check(Visible(arrival) && arrival.HealAmount == 100);
+        match.Step();
+        Check(arrival.HealAmount == 100);
+    }
+
+    public static void InteractiveCanvas()
+    {
+        using var match = new Match(2, diagnostics: false);
+        var outer = new GameObject();
+        var inner = new GameObject();
+        var outerCanvas = outer.AddComponent<Canvas>();
+        var innerCanvas = inner.AddComponent<Canvas>();
+        match.Main.transform.parent.Raycaster = outer.AddComponent<UnityEngine.UI.GraphicRaycaster>();
+        match.Main.transform.Raycaster = inner.AddComponent<UnityEngine.UI.GraphicRaycaster>();
+        match.Step();
+        var originalControls = BossBarControls.Current;
+        Check(originalControls.Canvas == outerCanvas);
+        match.Main.transform.parent.Raycaster = null;
+        match.Step(0.21f);
+        Check(!originalControls.IsAlive && BossBarControls.Current.Canvas == innerCanvas);
+    }
+
+    public static void ReusedId()
+    {
+        using var match = new Match(2, diagnostics: false);
+        var game = match.Game;
+        for (int i = 0; i < 5; i++) match.Step();
+        var previous = game.Spawned.Single();
+        game.bridge.Bosses[1] = new() { Id = new(2), Health = 5000 };
+        match.ModelUpdated(1);
+        match.ModelUpdated(1);
+        match.Step(0.21f);
+        Check(!previous.gameObject && game.Spawned.Count == 2);
+        match.Step();
+        match.Step();
+        BossBarControls.Current.Click();
+        match.Step();
+        Check(Visible(match.Main) && Visible(game.Spawned[1]) && game.Spawned.Count == 2);
+    }
+
+    public static void ReusedIdBehindFactory()
+    {
+        using var match = new Match(2, diagnostics: false);
+        var game = match.Game;
+        BossBarsPlusMod.BossBarSorting.Value = BossSortMode.LowestHp;
+        for (int i = 0; i < 5; i++) match.Step();
+        var old = game.Spawned.Single();
+        game.FactoryBosses = new(game.bridge.Bosses);
+        game.bridge.Bosses[1] = new() { Id = new(2), Health = 5000 };
+        match.ModelUpdated(1);
+        match.Step(0.21f);
+        Check(!old.gameObject && game.Spawned.Count == 2);
+        match.Step();
+        match.Step();
+        for (int i = 0; i < 4; i++) match.Step(0.21f);
+        Check(Visible(game.Spawned[1]) && !Visible(match.Main));
+        Check(game.Routines.Count == 2 && game.Scans == 3);
+    }
+
+    public static void StaleLeader()
+    {
+        using var match = new Match(3, diagnostics: false);
+        var game = match.Game;
+        match.Main.TargetBloon = game.bridge.Bosses[2];
+        game.FactoryBosses = new(game.bridge.Bosses);
+        var leader = game.bridge.Bosses[0];
+        game.bridge.Bosses.Remove(leader);
+        for (int i = 0; i < 10; i++) match.Step(0.21f);
+        Check(Visible(game.Spawned.Single()) && !Visible(match.Main));
+        Check(game.Scans <= 2 && game.Routines.Count == 1);
+        game.bridge.Bosses.Insert(0, leader);
+        match.Step(0.21f);
+        match.Step();
+        match.Step();
+        Check(game.Scans <= 2 && game.Routines.Count == 2);
+        Check(Visible(game.Spawned[1]) && !Visible(game.Spawned[0]));
+
+        // Even after the retry window expires, the stale factory entry must
+        // never reclaim first place during a periodic recovery scan.
+        game.bridge.Bosses.Remove(leader);
+        match.Step(0.21f);
+        Check(Visible(game.Spawned[0]) && !Visible(match.Main));
+        match.Step(0.21f);
+        for (int i = 0; i < 3; i++)
+        {
+            match.Step(5.1f);
+            Check(Visible(game.Spawned[0]) && !Visible(match.Main));
+        }
+        Check(game.Routines.Count == 2);
+    }
+
+    public static void NativeHeals()
+    {
+        using var match = new Match(2, diagnostics: false);
+        match.Step();
+        var extra = match.Game.Spawned.Single();
+        extra.TargetBloon = match.Game.bridge.Bosses[1];
+        for (int i = 0; i < 4; i++) match.Step();
+        BossBarControls.Current.Click();
+        match.Step();
+        Check(BossHealAnimation.AllowNativeHeal(match.Main));
+        Check(!BossHealAnimation.AllowNativeHeal(extra));
+        match.Main.TargetBloon.Health += 100;
+        extra.TargetBloon.Health += 50;
+        match.Step();
+        Check(match.Main.HealAmount == 0 && extra.HealAmount == 50);
+        BossBarControls.Current.Click();
+        match.Step();
+        Check(BossHealAnimation.AllowNativeHeal(extra));
+        Check(BossHealAnimation.AllowNativeHeal(match.Main));
+    }
+
+    public static void NativeReplacement()
+    {
+        using var match = new Match(3, diagnostics: false);
+        match.Step();
+        var searches = UnityEngine.Object.SceneSearches;
+        var originalGroup = match.Main.gameObject.GetComponent<CanvasGroup>();
+        Check(originalGroup.alpha == 0.7f);
+        match.Step(0.21f);
+        Check(originalGroup && originalGroup.gameObject == match.Main.gameObject);
+        Check(match.Main.gameObject.GetComponent<CanvasGroup>() == originalGroup);
+        var replacement = new BossUI { TargetBloon = match.Game.bridge.Bosses[0] };
+        replacement.hpBarImg.transform = replacement.transform;
+        // A new game UI appears while extra bars await their callbacks.
+        BossBarsPlusMod.RegisterCandidate(replacement);
+        Check(!replacement.gameObject.GetComponent<CanvasGroup>() && !NativeBossBar.IsOwned(replacement));
+        // A seeded UI awakens again. OnDestroy receives another IL2CPP wrapper.
+        BossBarsPlusMod.RegisterCandidate(match.Main);
+        BossBarsPlusMod.ForgetCandidate(new BossUI(match.Main));
+        match.Step(0.21f);
+        Check(!originalGroup && originalGroup.alpha == 1);
+        Check(replacement.gameObject.GetComponent<CanvasGroup>().alpha == 0.7f);
+        Check(UnityEngine.Object.SceneSearches == searches);
+        Check(BossHealAnimation.AllowNativeHeal(replacement));
+        BossBarsPlusMod.BossBarOpacity.Value = 0;
+        match.Step();
+        var group = replacement.gameObject.GetComponent<CanvasGroup>();
+        Check(group.alpha == 0 && !group.blocksRaycasts);
+        match.Game.WaitingForVictoryScreen = true;
+        match.Step(0.016f, expectButton: false);
+        Check(!group && group.alpha == 1 && group.blocksRaycasts);
+    }
+
+    public static void EarlySpawn()
+    {
+        using var match = new Match(2, diagnostics: false);
+        var game = match.Game;
+        match.Step();
+        game.bridge.Bosses.Add(new() { Id = new(3), Health = 0 });
+        match.ModelUpdated(2);
+        match.Step(0.21f);
+        Check(game.Spawned.Count == 1);
+        game.bridge.Bosses[2].Health = 20000;
+        match.Step(0.21f);
+        Check(game.Spawned.Count == 2 && game.Scans == 3);
+        for (int i = 0; i < 10; i++) match.Step(0.21f);
+        Check(game.Scans == 3);
+    }
+
+    public static void DelayedSpawn(bool registered)
+    {
+        using var match = new Match(2, diagnostics: false);
+        var game = match.Game;
+        match.Step();
+        game.bridge.Bosses.Add(new() { Id = new(3), Health = 0 });
+        var boss = game.bridge.Bosses[2];
+        match.ModelUpdated(2);
+        if (!registered) game.bridge.Bosses.Remove(boss);
+        for (int i = 0; i < 7; i++) match.Step(0.21f);
+        Check(game.Scans == 3 && game.Spawned.Count == 1);
+        if (!registered) game.bridge.Bosses.Add(boss);
+        boss.Health = 5000;
+        match.Step(0.21f);
+        Check(game.Scans == 3 && game.Spawned.Count == 2);
+        match.Step(0.21f);
+        Check(game.Scans == 3 && game.Spawned.Count == 2);
+    }
+
+    public static void ExpiredSpawn()
+    {
+        using var match = new Match(2, diagnostics: false);
+        var bridge = match.Game.bridge;
+        match.ModelUpdated(1);
+        bridge.Bosses.RemoveAt(1);
+        match.Step();
+        Check(bridge.Lookups == 1);
+        match.Step(0.21f);
+        match.Step(5.1f);
+        var lookups = bridge.Lookups;
+        for (int i = 0; i < 10; i++) match.Step(0.21f);
+        Check(bridge.Lookups == lookups && match.Game.Routines.Count == 0);
+    }
+
+    public static void HiddenHeals()
+    {
+        using var match = new Match(2, diagnostics: false);
+        match.Step();
+        var extra = match.Game.Spawned.Single();
+        extra.TargetBloon = match.Game.bridge.Bosses[1];
+        for (int i = 0; i < 4; i++) match.Step();
+        BossBarControls.Current.Click();
+        match.Step();
+        Check(!BossHealAnimation.AllowNativeHeal(extra));
+        BossBarsPlusMod.BossBarOpacity.Value = 0;
+        match.Step();
+        Check(!Visible(extra) && BossHealAnimation.AllowNativeHeal(extra));
+        extra.TargetBloon.SetHealth(21000);
+        match.Step();
+        BossBarsPlusMod.BossBarOpacity.Value = 70;
+        match.Step();
+        Check(Visible(extra) && extra.HealAmount == 0);
+        extra.TargetBloon.SetHealth(21050);
+        match.Step();
+        Check(extra.HealAmount == 50);
+    }
+
+    public static void BrokenCurrent()
+    {
+        var match = new Match(2, diagnostics: false);
+        var game = match.Game;
+        game.HoldLoads = true;
+        using (match)
+        {
+            match.Step();
+            game.Routines.Single().ThrowOnCurrent = true;
+            match.Step();
+        }
+        Check(game.Routines.Single().Stopped);
+        Check(game.Handles.Single().ReleasesOnCompletion == 1);
+        Check(MelonLogger.Warnings.Count == 0);
+    }
+
+    public static void NewNativeTarget()
+    {
+        using var match = new Match(2, diagnostics: false);
+        var game = match.Game;
+        game.bridge.Bosses[1].Health = 100;
+        BossBarsPlusMod.BossBarSorting.Value = BossSortMode.LowestHp;
+        for (int i = 0; i < 6; i++) match.Step();
+        var leader = game.Spawned.Single();
+        Check(Visible(leader) && !Visible(match.Main));
+        match.Main.TargetBloon = new() { Id = new(3), Health = 200 };
+        match.Step();
+        Check(game.Scans == 2 && Visible(leader) && !Visible(match.Main));
+        game.bridge.Bosses.Add(match.Main.TargetBloon);
+        match.Step(0.21f);
+        Check(game.Scans == 3 && Visible(leader) && !Visible(match.Main));
+        match.Main.TargetBloon.Health = 50;
+        match.Step(0.21f);
+        Check(Visible(match.Main) && !Visible(leader));
+    }
+
+    public static void StaleBoss()
+    {
+        using var match = new Match(3, diagnostics: false);
+        var game = match.Game;
+        for (int i = 0; i < 6; i++) match.Step();
+        BossBarControls.Current.Click();
+        match.Step();
+        var removed = game.bridge.Bosses[1];
+        game.bridge.Bosses.Remove(removed);
+        for (int i = 0; i < 60; i++) match.Step();
+        Check(removed.Health > 0 && game.Scans == 2);
+        Check(game.Routines.Count == 2 && !game.Spawned[0].gameObject);
+        Check(Visible(match.Main) && Visible(game.Spawned[1]));
+    }
+
+    public static void HealDuringCrossing()
+    {
+        using var match = new Match(3, diagnostics: false);
+        var game = match.Game;
+        var boss = game.bridge.Bosses[1];
+        BossBarsPlusMod.BossBarSorting.Value = BossSortMode.TrackProgress;
+        match.Step();
+        var yielding = game.Spawned[0];
+        yielding.TargetBloon = boss;
+        for (int i = 0; i < 5; i++) match.Step();
+        BossBarControls.Current.Click();
+        match.Step();
+        game.bridge.Bosses[0].DistanceTraveled = 90;
+        game.bridge.Bosses[2].DistanceTraveled = 80;
+        match.Step(0.21f);
+        boss.SetHealth(boss.Health + 100);
+        boss.SetHealth(boss.Health - 150);
+        match.Step(BossBarMotion.Duration / 2);
+        Check(!Visible(yielding) && !BossHealAnimation.AllowNativeHeal(yielding));
+        Check(yielding.HealAmount == 0);
+        match.Step(0.15f);
+        Check(Visible(yielding) && yielding.HealAmount == 100);
+        match.Step();
+        Check(yielding.HealAmount == 100);
+        BossBarControls.Current.Click();
+        match.Step();
+        Check(BossHealAnimation.AllowNativeHeal(yielding));
+    }
+
+    public static void CachedLeaderChanges()
+    {
+        using var match = new Match(3, diagnostics: false);
+        var game = match.Game;
+        BossBarsPlusMod.BossBarSorting.Value = BossSortMode.LowestHp;
+        for (int i = 0; i < 6; i++) match.Step();
+        var scans = game.Scans;
+        Check(Visible(match.Main));
+        game.bridge.Bosses[2].Health = 100;
+        match.Step(0.21f);
+        Check(!Visible(match.Main) && Visible(game.Spawned[1]));
+        game.bridge.Bosses[0].DistanceTraveled = 90;
+        BossBarsPlusMod.BossBarSorting.Value = BossSortMode.TrackProgress;
+        match.Step();
+        Check(Visible(match.Main));
+        game.bridge.Bosses[1].DistanceTraveled = 95;
+        match.Step(0.21f);
+        Check(!Visible(match.Main) && Visible(game.Spawned[0]));
+        Check(game.Scans == scans && game.Spawned.Count == 2);
+    }
+
+    public static void RosterRefresh()
+    {
+        using var match = new Match(2, diagnostics: false);
+        var game = match.Game;
+        var searches = UnityEngine.Object.SceneSearches;
+        match.Step();
+        for (var i = 0; i < 10; i++) match.Step(0.21f);
+        Check(game.Scans == 1);
+        Check(UnityEngine.Object.SceneSearches == searches + 1);
+        game.bridge.Bosses.Add(new() { Id = new(3) });
+        game.bridge.Bosses[2].bloonModel.isBoss = false;
+        match.ModelUpdated(2);
+        match.Step(0.21f);
+        Check(game.Scans == 1 && game.Spawned.Count == 1);
+
+        game.bridge.Bosses[2].bloonModel.isBoss = true;
+        match.ModelUpdated(2);
+        match.ModelUpdated(2);
+        match.Step(0.21f);
+        Check(game.Scans == 2 && game.Spawned.Count == 2);
+        game.bridge.Bosses[2].bloonModel.isBoss = false;
+        match.ModelUpdated(2);
+        match.Step(0.21f);
+        Check(!game.Spawned[1].gameObject);
+        Check(UnityEngine.Object.SceneSearches == searches + 1);
+
+        // A missing model hook must never leave a boss permanently undiscovered.
+        game.bridge.Bosses.Add(new() { Id = new(4) });
+        match.Step(5.1f);
+        Check(game.Spawned.Count == 3);
+    }
 
     public static void SortWithOffPageAnchor()
     {
@@ -107,6 +545,50 @@ internal static class ExpansionRegression
         Check(rows.Count(Visible) == 3 && rows.Count == 3);
     }
 
+    public static void UnknownLoader()
+    {
+        using var match = new Match(3, diagnostics: false);
+        var game = match.Game;
+        game.CallbackOnly = true;
+        match.Step(expectButton: false, warning: "cannot monitor");
+        Check(game.Spawned.Count == 0 && game.Callbacks.Count == 0);
+        Check(Visible(match.Main) && !match.Main.noBossObj.activeSelf && !NativeBossBar.IsOwned(match.Main));
+        for (int i = 0; i < 4; i++) match.Step(65, expectButton: false);
+        Check(game.Routines.Count == 1 && game.Handles.Count == 0);
+        game.CallbackOnly = false;
+        match.Restart();
+        match.Step();
+        Check(game.Spawned.Count == 2);
+    }
+
+    public static void FirstFrame()
+    {
+        using var match = new Match(2, diagnostics: false);
+        match.Step();
+        var clone = match.Game.Spawned.Single();
+        Check(match.Game.Callbacks.Count == 1 && clone.TargetBloon == match.Main.TargetBloon);
+        Check(NativeBossBar.IsOwned(clone) && !Visible(clone) && !clone.noBossObj.activeSelf);
+        Check(Visible(match.Main) && !NativeBossBar.IsOwned(match.Main));
+    }
+
+    public static void InvalidLoads()
+    {
+        var match = new Match(2, diagnostics: false);
+        var game = match.Game;
+        game.StallInvalid = true;
+        using (match)
+        {
+            for (int i = 0; i < 6; i++)
+            {
+                match.Step(65);
+                Check(game.Routines.Count == i + 1);
+                Check(game.Routines.Count(r => !r.Stopped) == 1);
+                Check(Visible(match.Main));
+            }
+        }
+        Check(game.Routines.All(r => r.Stopped));
+    }
+
     public static void HeldLoads()
     {
         var match = new Match(3, diagnostics: false);
@@ -125,6 +607,30 @@ internal static class ExpansionRegression
         Check(game.Spawned.TrueForAll(ui => !ui.gameObject));
     }
 
+    public static void RestartDuringLoad()
+    {
+        using var match = new Match(3, diagnostics: false);
+        var game = match.Game;
+        match.Step();
+        var originalControls = BossBarControls.Current;
+        var originalGroup = match.Main.gameObject.GetComponent<CanvasGroup>();
+        var old = game.Spawned.ToArray();
+        Check(game.Callbacks.Count == 2 && old.All(NativeBossBar.IsOwned));
+        match.Restart();
+        Check(!originalControls.IsAlive && !originalGroup && originalGroup.alpha == 1);
+        Check(old.All(ui => !ui.gameObject) && game.Routines.All(r => r.Stopped));
+        game.bridge.Bosses.Clear();
+        game.bridge.Bosses.Add(new() { Id = new(1) });
+        game.bridge.Bosses.Add(new() { Id = new(2) });
+        match.Main.TargetBloon = game.bridge.Bosses[0];
+        for (int i = 0; i < 5; i++) match.Step();
+        BossBarControls.Current.Click();
+        match.Step();
+        Check(Visible(match.Main) && game.Spawned.Count(Visible) == 1);
+        Check(game.Spawned.Count == 3 && Visible(game.Spawned[^1]));
+        Check(old.All(ui => !NativeBossBar.IsOwned(ui)));
+    }
+
     public static void PromoteOnDeath()
     {
         using var match = new Match(4, diagnostics: false);
@@ -137,7 +643,7 @@ internal static class ExpansionRegression
         var scans = game.Scans;
         BossBarControls.Current.Click();
         match.Step();
-        Check(game.Scans == scans + 1);
+        Check(game.Scans == scans);
         Check(promoted.gameObject.name == "Boss Bars+ - Main bar");
         Check(promoted.enabled && !promoted.noBossObj.activeSelf);
         Check(game.Spawned.Count == 3 && game.Spawned.All(Visible));
@@ -198,14 +704,14 @@ internal static class ExpansionRegression
         BossBarsPlusMod.BossBarSorting.Value = BossSortMode.LowestHp;
         BossBarControls.Current.Click();
         match.Step(0.21f);
-        Check(game.Scans == scans + 1);
+        Check(game.Scans == scans);
         Check(game.Spawned.Count == 2);
         Check(match.Main.gameObject.GetComponent<CanvasGroup>().alpha == 0);
         Check(game.Spawned[0].gameObject.GetComponent<CanvasGroup>().alpha == 0.7f);
         Check(game.Spawned[1].gameObject.GetComponent<CanvasGroup>().alpha == 0);
         match.Step();
 #if BOSS_BAR_DIAGNOSTICS
-        Check(MelonLogger.Messages.Any(line => line.Contains("click expanded=False") && line.Contains("scan=urgent")));
+        Check(MelonLogger.Messages.Any(line => line.Contains("click expanded=False") && line.Contains("scan=urgent discovery=False")));
 #endif
     }
 
@@ -243,6 +749,7 @@ internal static class ExpansionRegression
         match.Step(0.09f); // Attached but not yet eligible for display.
         MelonLogger.Messages.Clear();
         var scans = game.Scans;
+        match.ModelUpdated(0); // A pending discovery must still wait one frame.
         click();
         match.Step(0.12f);
         if (game.Scans != scans) throw new Exception("A replacement forced a full scan on the click frame");
@@ -296,7 +803,7 @@ internal static class ExpansionRegression
         MelonLogger.Messages.Clear();
         UnityEngine.UI.Renderer.Reads = 0;
         var scans = game.Scans;
-        if (diagnostics) Time.unscaledTime += 0.21f; // Make a routine scan due on the opening frame.
+        if (diagnostics) Time.unscaledTime += 5.1f; // Make a routine scan due on the opening frame.
         if (!clickWhileLoading) button();
         for (int cycle = 0; cycle < 3; cycle++)
         {
@@ -324,7 +831,7 @@ internal static class ExpansionRegression
                 MelonLogger.Messages.Exists(line => !line.Contains("click expanded=") || !line.Contains("hudMs=")))
                 throw new Exception("Expected one compact timing per toggle and no renderer snapshots");
             Check(MelonLogger.Messages[0].Contains("scan=deferred"));
-            Check(MelonLogger.Messages[1].Contains("scan=scheduled"));
+            Check(MelonLogger.Messages[1].Contains("scan=scheduled discovery=True"));
             for (int i = 0; i < 6; i++) CheckTiming(MelonLogger.Messages[i], i % 2 == 0 ? 8 : 0);
 #endif
         }

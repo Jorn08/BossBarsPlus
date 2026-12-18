@@ -22,9 +22,7 @@ internal sealed partial class NativeBossBar : IDisposable
     private readonly HashSet<GameObject> hiddenMetrics = new();
     private BloonToSimulation targetInBridge;
     private Bloon resolvedTarget;
-    private IntPtr resolvedBridge;
-    private IntPtr resolvedSimulation;
-    private int resolvedFrame = -1;
+    private (int Frame, IntPtr Bridge, IntPtr Simulation) resolvedAt;
     private CanvasGroup visibilityGroup;
 #if BOSS_BAR_DIAGNOSTICS
     private float requestedAlpha;
@@ -49,6 +47,7 @@ internal sealed partial class NativeBossBar : IDisposable
 #endif
 
     public bool HasActiveTarget => ResolveTarget(out _) != null;
+    public bool Targets(Bloon boss) => !target.WasCollected && target.Pointer == boss.Pointer;
     public bool HasActiveTrack => Ui && Ui.hpBarImg && Ui.hpBarImg.isActiveAndEnabled;
     public bool CanPromote => isAdditional && HasActiveTrack &&
         readyFrame >= 0 && readyFrame != Time.frameCount && HasActiveTarget;
@@ -92,7 +91,6 @@ internal sealed partial class NativeBossBar : IDisposable
             !visibilityGroup.blocksRaycasts && !visibilityGroup.interactable && !Ui.enabled) return;
         SetOpacity(0);
         if (!isAdditional || readyFrame < 0 || readyFrame == Time.frameCount || !Ui.enabled) return;
-        BossHealAnimation.Untrack(Ui);
         Ui.enabled = false;
         parked = true;
     }
@@ -118,7 +116,7 @@ internal sealed partial class NativeBossBar : IDisposable
         }
     }
 
-    public void Place(Vector3 desiredCenter, Vector3 scale, float opacity,
+    public void Place(Vector3 desiredCenter, Vector3 scale, float opacity, float visibility,
 #if BOSS_BAR_DIAGNOSTICS
         BossBarToggleTiming timing,
 #endif
@@ -153,7 +151,7 @@ internal sealed partial class NativeBossBar : IDisposable
         var currentCenter = rowTrack.TransformPoint(rowTrack.rect.center);
         if (desiredCenter != currentCenter)
             rootTransform.position += desiredCenter - currentCenter;
-        SetOpacity(opacity);
+        SetOpacity(opacity * visibility, displaying: opacity > 0);
     }
 
     public bool TryPromote()
@@ -189,10 +187,13 @@ internal sealed partial class NativeBossBar : IDisposable
         hiddenMetrics.Clear();
     }
 
-    public void SetOpacity(float alpha)
+    public void SetOpacity(float alpha, bool displaying = false)
     {
         if (!Ui) return;
         HideCountdown(Ui);
+        // Keep pending heals until the first visible frame after a crossing.
+        if (!displaying || parked) BossHealAnimation.Untrack(Ui);
+        else if (readyFrame != Time.frameCount) BossHealAnimation.Observe(this, visible: alpha > 0);
 #if BOSS_BAR_DIAGNOSTICS
         if (!reportedDrift && (!visibilityGroup || !visibilityGroup.enabled || visibilityGroup.alpha != requestedAlpha))
         {
@@ -209,11 +210,7 @@ internal sealed partial class NativeBossBar : IDisposable
 
     public void Dispose()
     {
-        if (disposed)
-        {
-            return;
-        }
-
+        if (disposed) return;
         disposed = true;
         resolvedTarget = null;
         StopCreation();
@@ -223,34 +220,23 @@ internal sealed partial class NativeBossBar : IDisposable
     private Bloon ResolveTarget(out UnityToSimulation bridge)
     {
         bridge = null;
-        if (disposed || !game || !BossBarsPlusMod.IsActiveBoss(target))
-        {
-            return null;
-        }
+        if (disposed || !game || !BossRoster.IsActiveBoss(target)) return null;
 
         var id = target.Id;
         bridge = game.bridge;
-        if (id.Raw != targetId || bridge == null || bridge.WasCollected)
-        {
-            return null;
-        }
-
+        if (id.Raw != targetId || bridge == null || bridge.WasCollected) return null;
         var simulation = bridge.Simulation;
-        if (simulation == null || simulation.IsDestroyed)
-        {
-            return null;
-        }
+        if (simulation == null || simulation.IsDestroyed) return null;
 
-        // The native lookup walks the bloon list. Share its result between the
-        // getters for this frame, while checking the target's lifetime above.
-        if (resolvedFrame != Time.frameCount || resolvedBridge != bridge.Pointer ||
-            resolvedSimulation != simulation.Pointer)
+        // Native getters share one lookup in the same frame and simulation.
+        var context = (Time.frameCount, bridge.Pointer, simulation.Pointer);
+        if (resolvedAt != context)
         {
+            if (resolvedAt.Bridge != bridge.Pointer || resolvedAt.Simulation != simulation.Pointer)
+                targetInBridge = null;
             var registered = bridge.GetBloonFromId(id);
             resolvedTarget = registered?.Pointer == target.Pointer ? registered : null;
-            resolvedFrame = Time.frameCount;
-            resolvedBridge = bridge.Pointer;
-            resolvedSimulation = simulation.Pointer;
+            resolvedAt = context;
         }
         return resolvedTarget;
     }
@@ -269,10 +255,7 @@ internal sealed partial class NativeBossBar : IDisposable
             initialization = null;
         }
 
-        if (ui is null || ui.WasCollected)
-        {
-            return;
-        }
+        if (ui is null || ui.WasCollected) return;
 
         BossHealAnimation.Untrack(ui);
 #if BOSS_BAR_DIAGNOSTICS
@@ -283,10 +266,7 @@ internal sealed partial class NativeBossBar : IDisposable
         {
             var callbacks = target.OnArmourAdded;
             var remaining = RemoveCallbacks(callbacks, owner);
-            if (!ReferenceEquals(remaining, callbacks))
-            {
-                target.OnArmourAdded = remaining;
-            }
+            if (!ReferenceEquals(remaining, callbacks)) target.OnArmourAdded = remaining;
         }
         UnsubscribePlacementCallbacks(owner);
     }
@@ -294,10 +274,7 @@ internal sealed partial class NativeBossBar : IDisposable
     private void UnsubscribePlacementCallbacks(IntPtr owner)
     {
         var players = game ? game.playerContexts : null;
-        if (players == null)
-        {
-            return;
-        }
+        if (players == null) return;
 
         for (var index = 0; index < players.Count; index++)
         {
@@ -305,19 +282,13 @@ internal sealed partial class NativeBossBar : IDisposable
             var input = player ? player.inputManager : null;
             var callbacks = input?.OnHideShowPlacementBlockingUI;
             var remaining = RemoveCallbacks(callbacks, owner);
-            if (!ReferenceEquals(remaining, callbacks))
-            {
-                input.OnHideShowPlacementBlockingUI = remaining;
-            }
+            if (!ReferenceEquals(remaining, callbacks)) input.OnHideShowPlacementBlockingUI = remaining;
         }
     }
 
     private static T RemoveCallbacks<T>(T callbacks, IntPtr owner) where T : Il2CppSystem.Delegate
     {
-        if (callbacks == null)
-        {
-            return null;
-        }
+        if (callbacks == null) return null;
 
         Il2CppSystem.Delegate remaining = callbacks;
         foreach (var callback in callbacks.GetInvocationList())
@@ -377,6 +348,21 @@ internal sealed partial class NativeBossBar : IDisposable
             UseOriginalTarget(__instance, ref __result);
     }
 
+    private BloonToSimulation ResolveBridgeTarget()
+    {
+        var boss = ResolveTarget(out var bridge);
+        if (boss == null)
+        {
+            targetInBridge = null;
+            return null;
+        }
+
+        var model = boss.bloonModel;
+        if (targetInBridge?.Def?.Pointer != model.Pointer)
+            targetInBridge = new BloonToSimulation(bridge, boss.Id, Vector3.zero, model);
+        return targetInBridge;
+    }
+
     [HarmonyPatch(typeof(BossUI), nameof(BossUI.TargetBloonTTS), MethodType.Getter)]
     private static class TargetInBridgePatch
     {
@@ -387,26 +373,7 @@ internal sealed partial class NativeBossBar : IDisposable
                 return true;
             }
 
-            if (bar.Ui != __instance)
-            {
-                __result = null;
-                return false;
-            }
-
-            var target = bar.ResolveTarget(out var bridge);
-            if (target == null)
-            {
-                bar.targetInBridge = null;
-                __result = null;
-                return false;
-            }
-
-            var model = target.bloonModel;
-            if (bar.targetInBridge?.Def?.Pointer != model.Pointer)
-            {
-                bar.targetInBridge = new BloonToSimulation(bridge, target.Id, Vector3.zero, model);
-            }
-            __result = bar.targetInBridge;
+            __result = bar.Ui == __instance ? bar.ResolveBridgeTarget() : null;
             return false;
         }
     }
@@ -416,6 +383,7 @@ internal sealed partial class NativeBossBar : IDisposable
     {
         private static void Prefix(BossUI __instance)
         {
+            BossBarsPlusMod.ForgetCandidate(__instance);
             if (OwnedBars.TryGetValue(__instance.GetInstanceID(), out var bar) && bar.Ui == __instance)
             {
                 bar.Unbind(__instance);

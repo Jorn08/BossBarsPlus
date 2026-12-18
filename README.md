@@ -25,6 +25,8 @@ The order updates every 0.2 seconds. Ties use spawn order. The first boss stays 
 
 Position changes take 0.22 seconds. During an overtake the bar moving back briefly fades to keep the advancing bar readable. Prepared bars pause their updates while hidden and resume when you open the grid. If a bar is still loading, you can scroll to other pages.
 
+If a BTD6 update changes how the game loads its boss UI and Boss Bars+ cannot identify its own requests, it disables extra bars and the blue button for that match. The original bar remains available. Check the MelonLoader log for a menu loader warning.
+
 ## Installation
 
 Follow the [BTD Mod Helper installation guide](https://gurrenm3.github.io/BTD-Mod-Helper/wiki/Install-Guide) to set up MelonLoader and BTD Mod Helper. Launch BTD6 and check that the **Mods** button appears on the main menu. Choose one of the installation methods below.
@@ -80,7 +82,7 @@ In this build, **Boss Bar Diagnostics** is off by default. To troubleshoot a mis
 
 With diagnostics enabled, look for a `click` summary on the next frame. `appliedFrame` identifies the frame that applied the change. `wasReady` and `ready` describe the page before and after the click. `displayed` counts extra bars. Detailed layout snapshots sample up to three extras to limit renderer queries.
 
-- `scan` records whether a map scan was idle, scheduled, deferred by one frame, or urgent. A routine scan can wait while a replacement finishes. A lost primary or sort change still triggers an immediate scan.
+- `scan` describes the sorting refresh. A click can defer a scheduled refresh by one frame. A lost primary or sort change triggers an immediate refresh. `discovery=True` means the refresh also scanned all bloons. This happens on match entry, after boss creation or model changes, and every five seconds to recover from missed events.
 - `hudMs` measures the mod's HUD work. The breakdown covers checks, scanning and sorting, finding the game UI, primary setup, measurement, page preparation, layout, parking, resuming and placement. `resumed` counts parked bars resumed during placement. `resumeMs` includes their immediate native updates and is excluded from `placeMs`.
 - `nextDeltaMs` is Unity's frame interval, which includes other game work. The phase timings describe CPU work in the HUD callback and cannot establish the total time from input to display.
 
@@ -90,7 +92,7 @@ Other layout changes can produce detailed snapshots. The `sort mode` entry lists
 
 ## Testing
 
-The automated tests cover sorting, paging, animation, visibility, diagnostic limits, and delayed or cancelled loads. You can run them from the project folder with the .NET SDK alone, even without BTD6 installed.
+The automated tests cover boss discovery, native UI ownership, sorting, paging, animation, visibility, diagnostic limits, and delayed or cancelled loads. You can run them from the project folder with the .NET SDK alone, even without BTD6 installed.
 
 The expansion regression runs the mod's click handler, native bar loading and layout code with simulated Unity objects. It checks a nine-boss grid at 60% size and 70% opacity, including clicks during loading, repeated toggles, and the next-boss countdown. A 40-boss scenario checks both directions of the toggle when a replacement first becomes usable, including scan timing and the number of visible bars. The tests also check that the measured phases add up and that changing the sort order on collapse immediately shows the correct leader. Additional scenarios scroll to the last page, change the sort order with the original bar off screen, lose an HP image, promote a parked survivor and cancel pending loads. The simulated handles record requests for release. Actual Addressables cleanup, Harmony patches, rendering and input still require in-game verification.
 
@@ -106,7 +108,8 @@ The game's boss interface can change between BTD6 versions. Build against the in
 
 - **Scrolling and collapsing.** Spawn more bosses than fit on screen. Scroll in both directions, then collapse and reopen the list. Cached rows should be invisible and ignore clicks while collapsed. Reopening should show the current bosses.
 - **Sorting and promotion.** In solo Sandbox, spawn Bloonarius, Vortex and Lych. Switch between Lowest HP First and Highest HP First. Verify the leader against the displayed HP values with the grid open and closed. Defeat the first boss spawned while the grid is open. The next leader should appear once and the other bars should remain visible. Repeat with enough bosses to scroll to the last page.
-- **Delayed loading.** In a debug session, make the first attempt to load a bar return no usable `BossUI`. Keep the boss alive and check that a later attempt restores the bar. If it's the fallback main bar, the blue button should return too. End a match while a bar is loading and check that a late callback cannot add it to the old match.
+- **Delayed loading.** In a debug session, make the first attempt to load a bar return no usable `BossUI`. Keep the boss alive and check that a later attempt restores the bar. If it's the fallback main bar, the blue button should return too. Restart while a bar is loading and verify that the previous match's bars never reappear.
+- **Overtakes and healing.** Let a boss heal as it drops behind another in the sort order. Check that the heal animation plays once when its bar reappears. Collapse and reopen the grid to check that old heals do not replay.
 
 </details>
 

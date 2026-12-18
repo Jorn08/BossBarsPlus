@@ -22,7 +22,13 @@ namespace MelonLoader
         public static readonly List<string> Messages = new();
         public static void Msg(string message) => Messages.Add(message);
     }
-    internal static class MelonCoroutines { public static void Stop(object token) { } }
+    internal static class MelonCoroutines
+    {
+        public static void Stop(object token)
+        {
+            if (token is Il2CppSystem.Collections.IEnumerator loader) loader.Stopped = true;
+        }
+    }
 }
 
 namespace HarmonyLib
@@ -38,6 +44,9 @@ namespace BTD_Mod_Helper
 {
     public abstract class BloonsTD6Mod
     {
+        public virtual void OnBloonModelUpdated(Il2CppAssets.Scripts.Simulation.Bloons.Bloon bloon, Il2CppAssets.Scripts.Models.Model model) { }
+        public virtual void OnMatchStart() { }
+        public virtual void OnRestart() { }
         public virtual void OnLateUpdate() { }
         public virtual void OnVictory() { }
         public virtual void OnMatchEnd() { }
@@ -98,7 +107,11 @@ namespace BTD_Mod_Helper.Extensions
 {
     public static class CoroutineExtensions
     {
-        public static object StartCoroutine(this Il2CppSystem.Collections.IEnumerator loader) => loader;
+        public static object StartCoroutine(this Il2CppSystem.Collections.IEnumerator loader)
+        {
+            loader.Start();
+            return loader;
+        }
         public static object StartCoroutine(this IEnumerator routine)
         {
             routine.MoveNext();
@@ -109,7 +122,6 @@ namespace BTD_Mod_Helper.Extensions
 
 namespace BossBarsPlus
 {
-    internal static class BossHealAnimation { internal static void Untrack(BossUI ui) { } }
 
     // Only the canvas geometry and UI widgets are simulated. The callback
     // registered here is the production ToggleColumn method.

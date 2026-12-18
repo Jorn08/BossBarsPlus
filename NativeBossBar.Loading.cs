@@ -1,5 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using UiHandle = UnityEngine.ResourceManagement.AsyncOperations.AsyncOperationHandle<UnityEngine.GameObject>;
+using UiRoutine = Il2CppSystem.Collections.IEnumerator;
 using BTD_Mod_Helper.Api.Helpers;
 using BTD_Mod_Helper.Extensions;
 using Il2CppAssets.Scripts.Unity.UI_New.InGame;
@@ -14,9 +18,9 @@ namespace BossBarsPlus;
 internal sealed partial class NativeBossBar
 {
     private static readonly List<NativeBossBar> Loading = new();
-    private InGame._InstantiateUiObject_d__189 loader;
+    internal static bool UnsupportedLoader { get; private set; }
+    internal static void ResetCompatibility() => UnsupportedLoader = false;
     private BossBarLoad load;
-    private object creation;
     private object initialization;
     private readonly BossBarAttachmentRetry attachment = new();
     private float attachedAt;
@@ -26,7 +30,7 @@ internal sealed partial class NativeBossBar
     {
         if (OwnedBars.ContainsKey(ui.GetInstanceID())) return true;
         foreach (var bar in Loading)
-            if (bar.load.Instance == ui.gameObject) return true;
+            if (bar.load.Instance && bar.load.Instance.GetInstanceID() == ui.gameObject.GetInstanceID()) return true;
         return false;
     }
 
@@ -39,7 +43,7 @@ internal sealed partial class NativeBossBar
             var bar = Loading[i];
             try
             {
-                bar.ObserveLoad();
+                bar.load.Observe();
             }
             catch (Exception ex)
             {
@@ -48,14 +52,6 @@ internal sealed partial class NativeBossBar
                 MelonLogger.Warning($"Boss Bars+ load observation failed for {bar.targetId}: {ex.Message}");
             }
         }
-    }
-
-    private void ObserveLoad()
-    {
-        if (loader == null || load.Instance != null) return;
-        var handle = loader._uiObjectHandle_5__7;
-        if (handle != null && handle.IsValid() && handle.IsDone && handle.Result)
-            load.Observe(handle.Result);
     }
 
     private static CanvasGroup HideLoading(GameObject instance)
@@ -86,18 +82,13 @@ internal sealed partial class NativeBossBar
 
     public void EnsureAttached()
     {
-        if (disposed)
-        {
-            return;
-        }
+        if (disposed || UnsupportedLoader) return;
 
         var now = Time.unscaledTime;
         if (Ui)
         {
-            if ((Ui.hpBarImg && (!isAdditional || readyFrame >= 0)) || now - attachedAt < 15f)
-            {
-                return;
-            }
+            var initialized = Ui.hpBarImg && (!isAdditional || readyFrame >= 0);
+            if (initialized || now - attachedAt < 15f) return;
 
             // Give native initialization time to populate the health image.
             // If it never does, retire this instance and retry like a failed load.
@@ -105,78 +96,68 @@ internal sealed partial class NativeBossBar
             attachment.LoseUi(now);
         }
 
-        if (!attachment.TryBegin(now, out var attempt))
-        {
-            return;
-        }
+        if (!attachment.TryBegin(now, out var attempt)) return;
 
         try
         {
             // An expired request may still be waiting on its prefab. Do not
             // accumulate creation coroutines across repeated timeouts.
             StopCreation();
-            // Use the menu overload so the coroutine owns the actual request,
-            // rather than the string overload's nested menu lookup.
-            loader = game.InstantiateUiObject(BossMenu(), new Action<GameObject>(instance => Attach(attempt, instance)))
-                .Cast<InGame._InstantiateUiObject_d__189>();
-            load = new BossBarLoad(HideLoading, DestroyInstance);
+            var loader = game.InstantiateUiObject(BossMenu(), new Action<GameObject>(instance => Attach(attempt, instance)));
+            // InstantiateUiObject returns a lazy iterator. Refuse an unknown
+            // iterator before its first MoveNext can spawn an unowned prefab.
+            var read = UiRequestHandle.Bind(loader);
+            if (read == null)
+            {
+                UnsupportedLoader = true;
+                throw new InvalidOperationException("cannot monitor this menu loader. Extra bars disabled for this match.");
+            }
+            load = new BossBarLoad(HideLoading, DestroyInstance, read);
             Loading.Add(this);
 #if BOSS_BAR_DIAGNOSTICS
             BossBarTrace.Event($"load target={targetId} extra={isAdditional} attempt={attempt}");
 #endif
-            var token = loader.Cast<Il2CppSystem.Collections.IEnumerator>().StartCoroutine();
+            var token = loader.StartCoroutine();
             // The callback can finish synchronously before StartCoroutine returns.
             if (attachment.IsCurrent(attempt))
             {
-                creation = token;
-                ObserveLoad();
+                load.Coroutine = token;
+                load.Observe();
             }
         }
         catch (Exception ex)
         {
             StopCreation();
-            if (attachment.IsCurrent(attempt))
-            {
-                attachment.Complete(attempt, success: false, Time.unscaledTime);
-            }
+            attachment.Complete(attempt, success: false, Time.unscaledTime);
             MelonLogger.Warning($"Boss Bars+ could not instantiate a boss bar: {ex.Message}");
         }
     }
 
-    private void StopCreation()
+    private BossBarLoad TakeLoad()
     {
         var request = load;
-        var routine = loader;
-        var token = creation;
-        creation = null;
         load = null;
-        loader = null;
+        if (request != null) Loading.Remove(this);
+        return request;
+    }
+
+    private void StopCreation()
+    {
+        var request = TakeLoad();
         if (request == null) return;
-        Loading.Remove(this);
         try
         {
             request.Cancel();
-            if (request.Instance == null)
-            {
-                var handle = routine._uiObjectHandle_5__7;
-                if (handle != null && handle.IsValid())
-                {
-                    if (handle.IsDone) request.Observe(handle.Result);
-                    else
-                    {
-                        // This menu coroutine will never consume the pending instance.
-                        // Let Addressables release it on completion, even after match end.
-                        handle.ReleaseHandleOnCompletion();
-                    }
-                }
-            }
-            if (token != null) MelonCoroutines.Stop(token);
         }
         catch (Exception ex)
         {
-            // With no readable handle, leave the callback alive. The expired
-            // generation or disposed flag makes Attach destroy its own result.
             MelonLogger.Warning($"Boss Bars+ cancellation failed for {targetId}: {ex.Message}");
+        }
+        finally
+        {
+            // Even a missing, invalid or throwing handle must not leave the
+            // coroutine running alongside a retry or beyond match teardown.
+            if (request.Coroutine != null) MelonCoroutines.Stop(request.Coroutine);
         }
     }
 
@@ -188,11 +169,7 @@ internal sealed partial class NativeBossBar
             return;
         }
 
-        creation = null;
-        Loading.Remove(this);
-        var request = load;
-        load = null;
-        loader = null;
+        var request = TakeLoad();
         try
         {
             var stagedGroup = request.Claim(instance);
@@ -206,11 +183,7 @@ internal sealed partial class NativeBossBar
             Ui = ui;
             readyFrame = -1;
             attachedAt = Time.unscaledTime;
-            visibilityGroup = stagedGroup;
-            if (!visibilityGroup)
-            {
-                visibilityGroup = BossBarVisibility.ForOwnedBar(instance);
-            }
+            visibilityGroup = stagedGroup ? stagedGroup : BossBarVisibility.ForOwnedBar(instance);
             instance.name = isAdditional ? "Boss Bars+ - Extra bar" : "Boss Bars+ - Main bar";
 #if BOSS_BAR_DIAGNOSTICS
             requestedAlpha = visibilityGroup.alpha;
@@ -219,6 +192,7 @@ internal sealed partial class NativeBossBar
 #endif
             SetOpacity(0);
 
+            BossBarsPlusMod.ForgetCandidate(ui);
             OwnedBars.Add(ui.GetInstanceID(), this);
             ui.FollowRoundBosses();
             var routine = new Il2CppEnumerator(ui.Initialise());
@@ -270,5 +244,54 @@ internal sealed partial class NativeBossBar
         {
             if (ui) DestroyInstance(ui.gameObject);
         }
+    }
+}
+
+// Resolve ownership before starting a menu coroutine. Awake alone cannot
+// distinguish our clone from a new native HUD arriving on the same frame.
+internal static class UiRequestHandle
+{
+    private static readonly Lazy<Func<UiRoutine, Func<UiHandle>>> Reader = new(FindReader);
+
+    internal static Func<UiHandle> Bind(UiRoutine routine)
+    {
+        try { return routine == null ? null : Reader.Value?.Invoke(routine); }
+        catch (Exception ex)
+        {
+            MelonLogger.Warning($"Boss Bars+ menu inspection failed: {ex.Message}");
+            return null;
+        }
+    }
+
+    // Some BTD6 iterators yield null while waiting. Look for an unambiguous
+    // menu + GameObject operation pair, never a numbered compiler-generated name.
+    private static Func<UiRoutine, Func<UiHandle>> FindReader()
+    {
+        var handles = typeof(InGame).GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
+            .Select(type => type.GetProperties(BindingFlags.Instance | BindingFlags.Public))
+            .Where(props => props.Any(p => p.PropertyType == typeof(InGame.InGameMenuDef)))
+            .SelectMany(props => props)
+            .Where(p => p.PropertyType == typeof(UiHandle) && p.CanRead && p.GetIndexParameters().Length == 0)
+            .ToArray();
+        if (handles.Length != 1) return null;
+
+        var handle = handles[0];
+        var cast = typeof(UiRoutine).GetMethod(nameof(UiRoutine.TryCast))?.MakeGenericMethod(handle.DeclaringType);
+        if (cast == null) return null;
+        return routine =>
+        {
+            var iterator = cast.Invoke(routine, null);
+            if (iterator == null) return null;
+            // Bind once per request. Polling no longer uses reflection every frame.
+            var read = handle.GetMethod.CreateDelegate<Func<UiHandle>>(iterator);
+            return () =>
+            {
+                // Current can throw once an iterator stops yielding. Its own
+                // stored operation is still usable for staging and cancellation.
+                var stored = read();
+                if (stored != null && stored.IsValid()) return stored;
+                return routine.Current?.TryCast<UiHandle>();
+            };
+        };
     }
 }

@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using UiHandle = UnityEngine.ResourceManagement.AsyncOperations.AsyncOperationHandle<UnityEngine.GameObject>;
 
 namespace BossBarsPlus;
 
@@ -33,18 +34,9 @@ internal static class BossBarVisibility
     public static void Apply(CanvasGroup group, float alpha, bool isAdditional = false)
     {
         var interactive = alpha > 0 && !isAdditional;
-        if (group.blocksRaycasts != interactive)
-        {
-            group.blocksRaycasts = interactive;
-        }
-        if (group.interactable != interactive)
-        {
-            group.interactable = interactive;
-        }
-        if (group.alpha != alpha)
-        {
-            group.alpha = alpha;
-        }
+        if (group.blocksRaycasts != interactive) group.blocksRaycasts = interactive;
+        if (group.interactable != interactive) group.interactable = interactive;
+        if (group.alpha != alpha) group.alpha = alpha;
     }
 }
 
@@ -57,11 +49,24 @@ internal sealed class BossBarLoad
     private CanvasGroup group;
     private bool cancelled;
     internal GameObject Instance { get; private set; }
+    internal object Coroutine { get; set; }
+    private Func<UiHandle> readHandle;
 
-    internal BossBarLoad(Func<GameObject, CanvasGroup> hide, Action<GameObject> destroy)
+    internal BossBarLoad(Func<GameObject, CanvasGroup> hide, Action<GameObject> destroy,
+        Func<UiHandle> readHandle = null)
     {
         this.hide = hide;
         this.destroy = destroy;
+        this.readHandle = readHandle;
+    }
+
+    internal void Observe()
+    {
+        if (Instance != null) return;
+        var handle = readHandle?.Invoke();
+        if (handle == null || !handle.IsValid()) return;
+        if (handle.IsDone) Observe(handle.Result);
+        else if (cancelled) handle.ReleaseHandleOnCompletion();
     }
 
     internal void Observe(GameObject instance)
@@ -77,10 +82,13 @@ internal sealed class BossBarLoad
         if (cancelled) return;
         cancelled = true;
         if (Instance != null) destroy(Instance);
+        else Observe();
     }
 
     internal CanvasGroup Claim(GameObject instance)
     {
+        // Once the callback owns the result, cancellation must never poll it again.
+        readHandle = null;
         if (!Instance || cancelled) return null;
         // The operation result and callback can be different managed wrappers
         // for the same Unity object. Destroying one destroys both.

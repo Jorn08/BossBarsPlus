@@ -23,6 +23,7 @@ internal sealed class BossBarToggleTiming
         previous = start = Stopwatch.GetTimestamp();
     }
 
+    internal bool Discovery { get; set; }
     internal string Scan { get; set; } = "idle";
 
     internal void End(Stage stage)
@@ -43,7 +44,7 @@ internal sealed class BossBarToggleTiming
     private double Elapsed(Stage stage) => Ms(ticks[(int)stage]);
 
     public override string ToString() =>
-        Invariant($"hudMs={Ms(previous - start):F2} wasReady={wasReady} scan={Scan}") +
+        Invariant($"hudMs={Ms(previous - start):F2} wasReady={wasReady} scan={Scan} discovery={Discovery}") +
         Invariant($" checkMs={Elapsed(Stage.Check):F2} scanMs={Elapsed(Stage.Scan):F2}") +
         Invariant($" findUiMs={Elapsed(Stage.FindUi):F2} primaryMs={Elapsed(Stage.Primary):F2}") +
         Invariant($" measureMs={Elapsed(Stage.Measure):F2} pageMs={Elapsed(Stage.Page):F2}") +
