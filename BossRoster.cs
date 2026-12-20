@@ -22,6 +22,10 @@ internal sealed class BossRoster
     internal void Notify(ObjectId? id = null) => notifications.Enqueue(id);
     internal bool IsPending(uint id) => pending.ContainsKey(id);
 
+    // A native target the HUD hasn't seen yet still needs immediate discovery.
+    internal bool CanDeferDiscovery(Bloon primary, float now) =>
+        (primary == null || Contains(primary)) && (!notifications.IsEmpty || now >= nextScan);
+
     internal void MissingTarget(Bloon boss, float now)
     {
         var id = boss.Id;
@@ -85,6 +89,12 @@ internal sealed class BossRoster
             }
         }
 
+        RefreshRanks(mode);
+        return scan;
+    }
+
+    internal void RefreshRanks(BossSortMode mode)
+    {
         Active.Clear();
         foreach (var (raw, boss) in known)
         {
@@ -92,7 +102,6 @@ internal sealed class BossRoster
             else known.Remove(raw);
         }
         Active.Sort((a, b) => a.Rank.CompareTo(b.Rank, mode));
-        return scan;
     }
 
     private void Register(Bloon boss)

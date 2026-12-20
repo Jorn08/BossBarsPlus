@@ -49,31 +49,36 @@ public sealed partial class BossBarsPlusMod
 
     partial void TraceScan(bool urgent, bool due)
     {
-        if (trace.Timing is not { } timing) return;
+        if (BossBarTrace.Timing is not { } timing) return;
         timing.Scan = urgent ? "urgent" : scanDeferred ? "deferred" : due ? "scheduled" : "idle";
         timing.End(Stage.Check);
     }
 
-    partial void TraceAfterPrimary() => trace.Timing?.End(Stage.Primary);
+    partial void TraceAfterPrimary() => BossBarTrace.Timing?.End(Stage.Primary);
     partial void TraceAfterScan(bool discover)
     {
-        if (trace.Timing is not { } timing) return;
+        if (BossBarTrace.Timing is not { } timing) return;
         timing.Discovery = discover;
         timing.End(Stage.Scan);
     }
 
-    partial void TraceAfterFindUi() => trace.Timing?.End(Stage.FindUi);
-    partial void TraceAfterMeasure() => trace.Timing?.End(Stage.Measure);
-    partial void TraceAfterPage() => trace.Timing?.End(Stage.Page);
-    partial void TraceAfterLayout() => trace.Timing?.End(Stage.Layout);
-    partial void TraceAfterPark() => trace.Timing?.End(Stage.Park);
+    partial void TraceAfterFindUi() => BossBarTrace.Timing?.End(Stage.FindUi);
+    partial void TraceAfterMeasure() => BossBarTrace.Timing?.End(Stage.Measure);
+    partial void TraceAfterPage() => BossBarTrace.Timing?.End(Stage.Page);
+    partial void TraceAfterLayout() => BossBarTrace.Timing?.End(Stage.Layout);
+    partial void TraceAfterPark()
+    {
+        if (BossBarTrace.Timing is not { } timing) return;
+        timing.Retiring = grid.RetiringCount;
+        timing.End(Stage.Park);
+    }
     partial void TraceHidden(string reason) => trace.Hidden(reason);
     partial void TraceEvent(string message) => BossBarTrace.Event(message);
 
     partial void TracePromotion(NativeBossBar successor)
     {
         if (successor != null && BossBarTrace.TryReserve(important: true))
-            BossBarTrace.WriteReserved($"promote from={listedPrimaryId} target={successor.TargetId} ui={successor.Ui.GetInstanceID()} retained={grid.Displayed.Count} cached={grid.Count}");
+            BossBarTrace.WriteReserved($"promote from={listedPrimaryId} target={successor.TargetId} ui={successor.Ui.GetInstanceID()} retained={grid.Displayed.Count} cached={grid.Count} discoveryDeferred={scanDeferred}");
     }
 
     partial void TraceOrder(bool changed, bool toggled, uint primaryId, int first)
@@ -85,9 +90,9 @@ public sealed partial class BossBarsPlusMod
     partial void TraceLayout(uint primaryId, int columns)
     {
         if (BossBarTrace.Enabled && trace.Changed(new BossBarTrace.State(mainBar.GetInstanceID(),
-                primaryId, roster.Active.Count, expanded, grid.Ready, motionIds.Count - 1, columns,
+                primaryId, motionIds[0], roster.Active.Count, expanded, grid.Ready, motionIds.Count - 1, columns,
                 firstRow, BossBarSize, BossBarOpacity, controls.ToggleButton.GetInstanceID(),
-                controls.ToggleButton.isActiveAndEnabled)))
+                controls.ToggleButton.isActiveAndEnabled), grid.RetiringCount))
         {
             Snapshot("applied");
         }
@@ -101,7 +106,7 @@ public sealed partial class BossBarsPlusMod
 #if BOSS_BAR_DIAGNOSTICS
 internal sealed class BossBarTrace
 {
-    internal readonly record struct State(int MainUi, uint Target, int Bosses, bool Expanded,
+    internal readonly record struct State(int MainUi, uint Target, uint TimerOwner, int Bosses, bool Expanded,
         bool Ready, int Displayed, int Columns, int FirstRow, int Size, int Opacity, int Button, bool ButtonActive);
 
     private readonly Dictionary<uint, BossRank> ranks = new();
@@ -109,7 +114,7 @@ internal sealed class BossBarTrace
     private string hiddenReason;
     private int changedFrame = -1;
     private float? settingsChangedAt;
-    internal BossBarToggleTiming Timing { get; private set; }
+    internal static BossBarToggleTiming Timing { get; private set; }
     private (int Frame, State Layout, BossBarToggleTiming Timing)? lastToggle;
     private static readonly BossBarLogBudget Budget = new();
     internal static bool Enabled { get; set; }
@@ -132,7 +137,7 @@ internal sealed class BossBarTrace
         if (lastToggle is { } result && TryReserve(important: true))
         {
             var state = result.Layout;
-            WriteReserved(Invariant($"click expanded={state.Expanded} appliedFrame={result.Frame} bosses={state.Bosses} displayed={state.Displayed} ready={state.Ready} columns={state.Columns} {result.Timing} nextDeltaMs={Time.unscaledDeltaTime * 1000:F2}"));
+            WriteReserved(Invariant($"click expanded={state.Expanded} appliedFrame={result.Frame} bosses={state.Bosses} displayed={state.Displayed} ready={state.Ready} columns={state.Columns} anchor={state.Target} timerOwner={state.TimerOwner} {result.Timing} nextDeltaMs={Time.unscaledDeltaTime * 1000:F2}"));
         }
         lastToggle = null;
         Timing = toggled && Enabled ? new BossBarToggleTiming(wasReady) : null;
@@ -141,6 +146,7 @@ internal sealed class BossBarTrace
 
     internal void Hidden(string reason)
     {
+        Timing = null;
         if (reason != hiddenReason) Event($"hide reason={reason}");
         previous = null;
         settingsChangedAt = null;
@@ -148,13 +154,14 @@ internal sealed class BossBarTrace
         changedFrame = -1;
     }
 
-    internal bool Changed(State state)
+    internal bool Changed(State state, int retiring)
     {
         if (!Enabled) return false;
         if (Timing != null)
         {
             Timing.End(Stage.Place);
             lastToggle = (Time.frameCount, state, Timing);
+            Timing = null;
             previous = state;
             hiddenReason = null;
             settingsChangedAt = null;
@@ -177,7 +184,7 @@ internal sealed class BossBarTrace
         previous = state;
         hiddenReason = null;
         changedFrame = Time.frameCount;
-        Event($"layout {state}", important: true);
+        Event($"layout {state} retiring={retiring}", important: true);
         return true;
     }
 

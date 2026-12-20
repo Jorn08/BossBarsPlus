@@ -13,48 +13,53 @@ internal sealed class BossHealAnimation
 
     private readonly IntPtr target;
     private readonly uint targetId;
+    private int? uiId;
+    private List<BossHealAnimation> listeners;
     private int lastHealth;
     private long pendingHeal;
     private long deferredGain;
     private bool animatingOwnHeal;
 
-    private BossHealAnimation(Bloon boss)
+    internal BossHealAnimation(IntPtr target, uint targetId)
     {
-        target = boss.Pointer;
-        targetId = boss.Id.Raw;
-        lastHealth = boss.Health;
-        if (!BarsByTarget.TryGetValue(target, out var bars))
-            BarsByTarget[target] = bars = new List<BossHealAnimation>();
-        bars.Add(this);
+        this.target = target;
+        this.targetId = targetId;
     }
 
-    internal static void Untrack(BossUI ui)
+    internal void Untrack()
     {
-        if (!Bars.Remove(ui.GetInstanceID(), out var bar)) return;
-        var bars = BarsByTarget[bar.target];
-        bars.Remove(bar);
-        if (bars.Count == 0) BarsByTarget.Remove(bar.target);
+        if (uiId is not { } key) return;
+        uiId = null;
+        Bars.Remove(key);
+        listeners.Remove(this);
+        // Only keep the empty list for the next opening. Never retain siblings.
+        if (listeners.Count == 0) BarsByTarget.Remove(target);
+        else listeners = null;
+        pendingHeal = deferredGain = 0;
     }
 
     // Sample a new arrival immediately, even while another bar occupies its cell.
-    internal static void Observe(NativeBossBar owner, bool visible)
+    internal void Observe(BossUI ui, Bloon boss, bool visible)
     {
-        var ui = owner.Ui;
-        var boss = ui.TargetBloon;
-        if (!ui.showingBossUI || !BossRoster.IsActiveBoss(boss))
+        if (!ui.showingBossUI || !BossRoster.IsActiveBoss(boss) ||
+            boss.Pointer != target || boss.Id.Raw != targetId)
         {
-            Untrack(ui);
+            Untrack();
             return;
         }
 
-        var key = ui.GetInstanceID();
-        if (Bars.TryGetValue(key, out var bar) && bar.target == boss.Pointer && bar.targetId == boss.Id.Raw)
+        if (uiId.HasValue)
         {
-            bar.Sample(ui, boss.Health, visible);
+            Sample(ui, boss.Health, visible);
             return;
         }
-        Untrack(ui);
-        Bars[key] = new BossHealAnimation(boss);
+        lastHealth = boss.Health;
+        var key = ui.GetInstanceID();
+        uiId = key;
+        Bars[key] = this;
+        if (BarsByTarget.TryGetValue(target, out var existing)) listeners = existing;
+        else BarsByTarget[target] = listeners ??= new List<BossHealAnimation>(1);
+        listeners.Add(this);
     }
 
     private void Sample(BossUI ui, int health, bool visible)

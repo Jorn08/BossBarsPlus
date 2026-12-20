@@ -55,6 +55,8 @@ internal static class LoadingTests
             var request = new BossBarLoad(BossBarVisibility.ForOwnedBar, UnityEngine.Object.Destroy);
             request.Observe(clone);
             request.Cancel();
+            Check(clone && callback);
+            UnityEngine.Object.EndFrame();
             Check(!clone && !callback);
         });
 

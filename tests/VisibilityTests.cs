@@ -6,6 +6,45 @@ internal static class VisibilityTests
 {
     internal static void Run()
     {
+        Expect("timer masks preserve native groups and release before deferred destruction", () =>
+        {
+            var ui = new Il2CppAssets.Scripts.Unity.UI_New.InGame.Races.BossUI();
+            var root = ui.gameObject.AddComponent<UnityEngine.CanvasGroup>();
+            root.alpha = 0.7f;
+            var timer = ui.bossTimerObj = new UnityEngine.GameObject { Parent = ui.gameObject };
+            var native = timer.AddComponent<UnityEngine.CanvasGroup>();
+            native.alpha = 0.5f;
+            var masks = new BossBarTimerMask();
+            masks.Hide(ui);
+            Check(timer.EffectiveAlpha == 0 && native.alpha == 0.5f);
+            masks.Clear();
+            Check(timer.EffectiveAlpha == 0.35f);
+            masks.Hide(ui);
+            Check(timer.EffectiveAlpha == 0);
+            UnityEngine.Object.EndFrame();
+            Check(timer.EffectiveAlpha == 0);
+            masks.Clear();
+            UnityEngine.Object.EndFrame();
+            Check(timer.EffectiveAlpha == 0.35f && native && native.alpha == 0.5f);
+        });
+
+        Expect("a disturbed timer mask recovers immediately and leaves the game timer intact", () =>
+        {
+            var ui = new Il2CppAssets.Scripts.Unity.UI_New.InGame.Races.BossUI();
+            var timer = ui.bossTimerObj = new UnityEngine.GameObject();
+            var masks = new BossBarTimerMask();
+            masks.Hide(ui);
+            var group = timer.GetComponent<UnityEngine.CanvasGroup>();
+            group.enabled = false;
+            group.alpha = 1;
+            masks.Hide(ui);
+            Check(timer.EffectiveAlpha == 0 && group.enabled);
+            masks.Clear();
+            Check(group && timer.EffectiveAlpha == 1);
+            UnityEngine.Object.EndFrame();
+            Check(!group && timer.activeSelf);
+        });
+
 #if BOSS_BAR_DIAGNOSTICS
         Expect("normal and important diagnostics have separate finite budgets", () =>
         {

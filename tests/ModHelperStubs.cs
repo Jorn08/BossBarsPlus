@@ -132,6 +132,13 @@ namespace BossBarsPlus
         public readonly Action Click;
         public readonly Action<float> Scroll;
         public int LastStart, Start;
+        public int Columns = 2, Rows = 12;
+        public float TrackY = 1127, RowStep = 90;
+        private int extraRows;
+        private readonly BossBarControlLayout layout = new();
+        public int PositionWrites;
+        public float HalfWidth = 960, Scale = 1;
+        public BossBarControlLayout.Placement LastPosition;
         public readonly Button ToggleButton = new();
         public Vector3 CenterOf(RectTransform rect) => rect.position;
         public bool IsAlive = true;
@@ -142,12 +149,26 @@ namespace BossBarsPlus
             Scroll = scroll;
             Current = this;
         }
-        public void SetVisible(bool visible) => ToggleButton.enabled = visible;
-        public void Position(bool open, int columns, float offset) { }
+        public void SetVisible(bool visible)
+        {
+            if (!visible) layout.Reset();
+            ToggleButton.enabled = visible;
+        }
+        public void Position(bool open, int columns, float offset)
+        {
+            if (!layout.TryPosition(open, columns, 250 + 600 * offset, TrackY, Scale,
+                    -HalfWidth, HalfWidth, RowStep, extraRows, out var position)) return;
+            LastPosition = position;
+            PositionWrites++;
+        }
         public void SetScrollRange(int last, int start, int capacity, int count) => (LastStart, Start) = (last, start);
         public void Dispose() => IsAlive = false;
         public (Vector3 Across, Vector3 Down, int Columns, int Rows) Measure(
-            BossUI primary, float size, int count, Vector3 correction) => (new(600,0), new(0,-90), 2, 12);
+            BossUI primary, float size, int count, Vector3 correction)
+        {
+            extraRows = layout.ExtraRows(TrackY, 1127 - Rows * RowStep, 1250, Scale, RowStep - 10, RowStep);
+            return (new(600,0), new(0,-RowStep), Columns, extraRows + 1);
+        }
     }
 
 }

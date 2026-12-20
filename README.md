@@ -21,9 +21,11 @@ Use **Boss Bar Sorting** to choose which boss appears first.
 | Lowest HP First | Fewest remaining hit points |
 | Highest HP First | Most remaining hit points |
 
-The order updates every 0.2 seconds. Ties use spawn order. The first boss stays visible when collapsed or scrolling. At 75% size or smaller, the grid uses two columns when there's room. Read each row from left to right, starting at the top.
+The order updates every 0.2 seconds. Ties use spawn order. The first boss stays visible when collapsed or scrolling. When BTD6 shows a boss timer, it follows that first boss in both views. During an overtake, other bars fade as they cross the leader so its timer keeps the selected opacity.
 
-Position changes take 0.22 seconds. During an overtake the bar moving back briefly fades to keep the advancing bar readable. Prepared bars pause their updates while hidden and resume when you open the grid. If a bar is still loading, you can scroll to other pages.
+At 75% size or smaller, the grid uses two columns when there's room. Read each row from left to right, starting at the top.
+
+Position changes take 0.22 seconds. During an overtake the bar moving back briefly fades to keep the advancing bar readable. Prepared bars pause their updates while hidden and appear immediately when you open the grid. If bosses die as you open it, replacement bars join as they become ready. You can still scroll while bars are loading.
 
 If a BTD6 update changes how the game loads its boss UI and Boss Bars+ cannot identify its own requests, it disables extra bars and the blue button for that match. The original bar remains available. Check the MelonLoader log for a menu loader warning.
 
@@ -82,8 +84,10 @@ In this build, **Boss Bar Diagnostics** is off by default. To troubleshoot a mis
 
 With diagnostics enabled, look for a `click` summary on the next frame. `appliedFrame` identifies the frame that applied the change. `wasReady` and `ready` describe the page before and after the click. `displayed` counts extra bars. Detailed layout snapshots sample up to three extras to limit renderer queries.
 
-- `scan` describes the sorting refresh. A click can defer a scheduled refresh by one frame. A lost primary or sort change triggers an immediate refresh. `discovery=True` means the refresh also scanned all bloons. This happens on match entry, after boss creation or model changes, and every five seconds to recover from missed events.
-- `hudMs` measures the mod's HUD work. The breakdown covers checks, scanning and sorting, finding the game UI, primary setup, measurement, page preparation, layout, parking, resuming and placement. `resumed` counts parked bars resumed during placement. `resumeMs` includes their immediate native updates and is excluded from `placeMs`.
+- `timerOwner` identifies the first displayed boss, whose native timer is allowed to show. The game decides whether a timer is active. `anchor` identifies the boss supplying the layout origin.
+- `scan` describes the sorting refresh. A click can defer a scheduled refresh by one frame. A lost primary, lost pinned leader or sort change triggers an immediate refresh. `discovery=True` means the refresh also scanned all bloons. The mod can re-rank known bosses immediately and postpone discovery by one frame. A promotion that uses this path logs `discoveryDeferred=True`.
+- `retiring` counts hidden bars awaiting disposal after a page change. The mod releases up to four prepared bars per frame and can reuse them if you scroll back. Ending a match clears the entire cache immediately.
+- `hudMs` measures the mod's HUD work. The breakdown covers checks, scanning and sorting, finding the game UI, primary setup, measurement, page preparation, resuming, layout, parking and placement. `resumed` counts every attempt to resume a parked bar, including promotion and HP track recovery. `resumeMs` includes the synchronous native updates and excludes that time from the surrounding phases.
 - `nextDeltaMs` is Unity's frame interval, which includes other game work. The phase timings describe CPU work in the HUD callback and cannot establish the total time from input to display.
 
 Other layout changes can produce detailed snapshots. The `sort mode` entry lists visible boss IDs in display order, with path percentages or current HP when applicable. The anchor supplies the layout origin and can differ from the leader. Compare `applied` immediately after layout with `before` on later frames, before the next layout pass. Coordinates are in the controls' canvas. Cell 0 is the first visible slot and -1 indicates a hidden bar. Compare `requested` with the group's alpha and the HP image's `inheritedAlpha`. A `visibility-changed` entry records the first unexpected change for that UI instance.
@@ -94,7 +98,9 @@ Other layout changes can produce detailed snapshots. The `sort mode` entry lists
 
 The automated tests cover boss discovery, native UI ownership, sorting, paging, animation, visibility, diagnostic limits, and delayed or cancelled loads. You can run them from the project folder with the .NET SDK alone, even without BTD6 installed.
 
-The expansion regression runs the mod's click handler, native bar loading and layout code with simulated Unity objects. It checks a nine-boss grid at 60% size and 70% opacity, including clicks during loading, repeated toggles, and the next-boss countdown. A 40-boss scenario checks both directions of the toggle when a replacement first becomes usable, including scan timing and the number of visible bars. The tests also check that the measured phases add up and that changing the sort order on collapse immediately shows the correct leader. Additional scenarios scroll to the last page, change the sort order with the original bar off screen, lose an HP image, promote a parked survivor and cancel pending loads. The simulated handles record requests for release. Actual Addressables cleanup, Harmony patches, rendering and input still require in-game verification.
+The expansion regression runs the mod's click handler, native bar loading and layout code with simulated Unity objects. It checks a nine-boss grid at 60% size and 70% opacity, including clicks during loading, repeated toggles, and the next-boss countdown. A 40-boss scenario checks both directions of the toggle when a replacement first becomes usable, including scan timing and the number of visible bars. The tests also check that the measured phases add up and that changing the sort order on collapse immediately shows the correct leader. Additional scenarios scroll to the last page, change the sort order with the original bar off screen, lose an HP image, promote a parked survivor and cancel pending loads.
+
+The tests sample inherited timer opacity throughout an overtake, check the first frame after a hidden bar's opacity is reset and exercise control positioning at different canvas sizes and scales. The simulated handles record requests for release. Actual Addressables cleanup, Harmony patches, rendering and input still require in-game verification.
 
 ```powershell
 dotnet run --project tests/BossBarAttachmentRetry.Tests.csproj -c Release

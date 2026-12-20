@@ -1,8 +1,54 @@
 using System;
+using Il2CppAssets.Scripts.Unity.UI_New.InGame.Races;
 using UnityEngine;
 using UiHandle = UnityEngine.ResourceManagement.AsyncOperations.AsyncOperationHandle<UnityEngine.GameObject>;
 
 namespace BossBarsPlus;
+
+// The game may switch between normal and small timers while this boss trails.
+// Mask the graphics so promoting it never reactivates an obsolete variant.
+internal sealed class BossBarTimerMask
+{
+    private CanvasGroup normal, small, penalty;
+
+    internal void Hide(BossUI ui)
+    {
+        Hide(ref normal, ui.bossTimerObj);
+        Hide(ref small, ui.bossSmallTimerObj);
+        Hide(ref penalty, ui.bossPenaltyTimerObj);
+    }
+
+    private static void Hide(ref CanvasGroup mask, GameObject node)
+    {
+        if (mask && mask.gameObject == node)
+        {
+            if (!mask.enabled || mask.alpha != 0) BossBarVisibility.Apply(mask, 0);
+            return;
+        }
+        Release(ref mask);
+        if (!node || !node.activeSelf) return;
+        mask = BossBarVisibility.Create(node);
+        BossBarVisibility.Apply(mask, 0);
+    }
+
+    private static void Release(ref CanvasGroup mask)
+    {
+        if (mask)
+        {
+            // Destroy is deferred until the end of the frame.
+            BossBarVisibility.Apply(mask, 1);
+            UnityEngine.Object.Destroy(mask);
+        }
+        mask = null;
+    }
+
+    internal void Clear()
+    {
+        Release(ref normal);
+        Release(ref small);
+        Release(ref penalty);
+    }
+}
 
 internal static class BossBarVisibility
 {
@@ -27,16 +73,19 @@ internal static class BossBarVisibility
     {
         if (!group) group = Create(owner);
         Apply(group, alpha, isAdditional);
-        if (!group.enabled) group.enabled = true;
         return group;
     }
 
-    public static void Apply(CanvasGroup group, float alpha, bool isAdditional = false)
+    public static (float Alpha, bool Enabled) Apply(CanvasGroup group, float alpha, bool isAdditional = false)
     {
+        var previous = group.alpha;
+        var enabled = group.enabled;
         var interactive = alpha > 0 && !isAdditional;
         if (group.blocksRaycasts != interactive) group.blocksRaycasts = interactive;
         if (group.interactable != interactive) group.interactable = interactive;
-        if (group.alpha != alpha) group.alpha = alpha;
+        if (previous != alpha) group.alpha = alpha;
+        if (!enabled) group.enabled = true;
+        return (previous, enabled);
     }
 }
 

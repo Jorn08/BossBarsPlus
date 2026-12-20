@@ -8,6 +8,7 @@ using Il2CppAssets.Scripts.Unity.UI_New.InGame;
 using Il2CppAssets.Scripts.Unity.UI_New.InGame.Races;
 using MelonLoader;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace BossBarsPlus;
 
@@ -17,11 +18,16 @@ internal sealed partial class NativeBossBar : IDisposable
     private readonly InGame game;
     private readonly Bloon target;
     private readonly uint targetId;
+    private readonly BossHealAnimation heals;
     private bool isAdditional;
+    private RectTransform root;
     private (Vector3 Scale, Vector3 Position)? nativePose;
-    private readonly HashSet<GameObject> hiddenMetrics = new();
+    private readonly BossBarTimerMask timers = new();
+    private readonly HashSet<GameObject> hiddenScores = new();
     private BloonToSimulation targetInBridge;
     private Bloon resolvedTarget;
+    private UnityToSimulation resolvedBridge;
+    private bool resuming;
     private (int Frame, IntPtr Bridge, IntPtr Simulation) resolvedAt;
     private CanvasGroup visibilityGroup;
 #if BOSS_BAR_DIAGNOSTICS
@@ -36,6 +42,7 @@ internal sealed partial class NativeBossBar : IDisposable
         this.game = game;
         this.target = target;
         targetId = target.Id.Raw;
+        heals = new BossHealAnimation(target.Pointer, targetId);
         this.isAdditional = isAdditional;
     }
 
@@ -48,14 +55,25 @@ internal sealed partial class NativeBossBar : IDisposable
 
     public bool HasActiveTarget => ResolveTarget(out _) != null;
     public bool Targets(Bloon boss) => !target.WasCollected && target.Pointer == boss.Pointer;
-    public bool HasActiveTrack => Ui && Ui.hpBarImg && Ui.hpBarImg.isActiveAndEnabled;
-    public bool CanPromote => isAdditional && HasActiveTrack &&
-        readyFrame >= 0 && readyFrame != Time.frameCount && HasActiveTarget;
+    private Image ActiveTrack
+    {
+        get
+        {
+            var image = Ui ? Ui.hpBarImg : null;
+            return image && image.isActiveAndEnabled ? image : null;
+        }
+    }
+    public bool HasActiveTrack => ActiveTrack is not null;
+    internal bool IsParked => parked;
+    internal bool CanPark => readyFrame >= 0 && readyFrame != Time.frameCount;
+    public bool IsReadyExtra => isAdditional && CanPark && HasActiveTrack && HasActiveTarget;
 
     public bool Prepare()
     {
-        EnsureAttached();
-        if (!HasActiveTrack)
+        // A ready row is checked below. Avoid reading its HP image twice.
+        if (!Ui || readyFrame < 0) EnsureAttached();
+        var image = ActiveTrack;
+        if (image is null)
         {
             // Restart the initialization timeout once when a ready track disappears.
             if (readyFrame >= 0)
@@ -64,16 +82,17 @@ internal sealed partial class NativeBossBar : IDisposable
                 attachedAt = Time.unscaledTime;
             }
             SetOpacity(0);
-            if (!parked || !TryResume()) return false;
+            if (!parked || !TryResume(out image)) return false;
         }
 
         if (readyFrame < 0)
         {
-            var rect = Ui.hpBarImg.rectTransform.rect;
+            var rect = image.rectTransform.rect;
             if (rect.width <= 0 || rect.height <= 0)
             {
                 return false;
             }
+            root = Ui.GetComponent<RectTransform>();
             readyFrame = Time.frameCount;
 #if BOSS_BAR_DIAGNOSTICS
             BossBarTrace.Event($"track-ready target={targetId} ui={Ui.GetInstanceID()}");
@@ -90,21 +109,36 @@ internal sealed partial class NativeBossBar : IDisposable
         if (parked && visibilityGroup && visibilityGroup.enabled && visibilityGroup.alpha == 0 &&
             !visibilityGroup.blocksRaycasts && !visibilityGroup.interactable && !Ui.enabled) return;
         SetOpacity(0);
-        if (!isAdditional || readyFrame < 0 || readyFrame == Time.frameCount || !Ui.enabled) return;
+        if (!isAdditional || !CanPark || !Ui.enabled) return;
+        // Prepare the masks while warming the page, outside the opening click.
+        timers.Hide(Ui);
         Ui.enabled = false;
         parked = true;
     }
 
-    private bool TryResume()
+    internal bool TryResume(out Image image)
     {
-        if (!parked) return Ui;
+        if (!parked)
+        {
+            image = ActiveTrack;
+            return image is not null;
+        }
+        image = null;
+#if BOSS_BAR_DIAGNOSTICS
+        var timing = BossBarTrace.Timing;
+        var started = timing == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
         try
         {
             parked = false;
             Ui.enabled = true;
             // LateUpdate runs after Unity dispatched this frame's Update.
-            Ui.Update();
-            if (HasActiveTrack) return true;
+            // Share the page's validated target only inside this synchronous call.
+            resuming = true;
+            try { Ui.Update(); }
+            finally { resuming = false; }
+            image = ActiveTrack;
+            if (image is not null && BossRoster.IsActiveBoss(target) && target.Id.Raw == targetId) return true;
             readyFrame = -1;
             attachedAt = Time.unscaledTime;
             return false;
@@ -114,43 +148,32 @@ internal sealed partial class NativeBossBar : IDisposable
             HandleInitializationFailure(ex);
             return false;
         }
+#if BOSS_BAR_DIAGNOSTICS
+        finally { timing?.RecordResume(started); }
+#endif
     }
 
     public void Place(Vector3 desiredCenter, Vector3 scale, float opacity, float visibility,
-#if BOSS_BAR_DIAGNOSTICS
-        BossBarToggleTiming timing,
-#endif
-        bool showMetrics)
+        bool showTimer, bool showScores)
     {
-#if BOSS_BAR_DIAGNOSTICS
-        var measure = parked && timing != null;
-        var start = measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-#endif
-        var resumed = TryResume();
-#if BOSS_BAR_DIAGNOSTICS
-        if (measure) timing.RecordResume(start);
-#endif
-        if (!resumed || !HasActiveTrack)
+        var image = ActiveTrack;
+        if (image is null)
         {
             SetOpacity(0);
             return;
         }
-        if (nativePose == null)
-        {
-            var root = Ui.GetComponent<RectTransform>();
-            nativePose = (root.localScale, root.anchoredPosition3D);
-        }
-        var rowTrack = Ui.hpBarImg.rectTransform;
-        var rootTransform = Ui.transform;
-        if (showMetrics) RestoreMetrics();
-        else HideMatchMetrics();
-        if (rootTransform.localScale != scale)
-        {
-            rootTransform.localScale = scale;
-        }
+        if (!root) root = Ui.GetComponent<RectTransform>();
+        var currentScale = root.localScale;
+        nativePose ??= (currentScale, root.anchoredPosition3D);
+        var rowTrack = image.rectTransform;
+        if (showTimer) timers.Clear();
+        else timers.Hide(Ui);
+        if (showScores) RestoreScores();
+        else HideScores();
+        if (currentScale != scale) root.localScale = scale;
         var currentCenter = rowTrack.TransformPoint(rowTrack.rect.center);
         if (desiredCenter != currentCenter)
-            rootTransform.position += desiredCenter - currentCenter;
+            root.position += desiredCenter - currentCenter;
         SetOpacity(opacity * visibility, displaying: opacity > 0);
     }
 
@@ -158,15 +181,15 @@ internal sealed partial class NativeBossBar : IDisposable
     {
         try
         {
-            if (!CanPromote || !TryResume()) return false;
+            if (!IsReadyExtra || !TryResume(out _)) return false;
             if (nativePose is { } pose)
             {
-                var root = Ui.GetComponent<RectTransform>();
                 root.localScale = pose.Scale;
                 root.anchoredPosition3D = pose.Position;
                 nativePose = null;
             }
-            RestoreMetrics();
+            timers.Clear();
+            RestoreScores();
             Ui.gameObject.name = "Boss Bars+ - Main bar";
             isAdditional = false;
             return true;
@@ -178,13 +201,13 @@ internal sealed partial class NativeBossBar : IDisposable
         }
     }
 
-    private void RestoreMetrics()
+    private void RestoreScores()
     {
-        foreach (var metric in hiddenMetrics)
+        foreach (var metric in hiddenScores)
         {
             if (metric) metric.SetActive(true);
         }
-        hiddenMetrics.Clear();
+        hiddenScores.Clear();
     }
 
     public void SetOpacity(float alpha, bool displaying = false)
@@ -192,18 +215,22 @@ internal sealed partial class NativeBossBar : IDisposable
         if (!Ui) return;
         HideCountdown(Ui);
         // Keep pending heals until the first visible frame after a crossing.
-        if (!displaying || parked) BossHealAnimation.Untrack(Ui);
-        else if (readyFrame != Time.frameCount) BossHealAnimation.Observe(this, visible: alpha > 0);
+        if (!displaying || parked) heals.Untrack();
+        else if (readyFrame != Time.frameCount)
+        {
+            // Extras have already passed the grid's bridge check this frame.
+            var boss = isAdditional && resolvedAt.Frame == Time.frameCount ? resolvedTarget : ResolveTarget(out _);
+            heals.Observe(Ui, boss, visible: alpha > 0);
+        }
+        var missing = !visibilityGroup;
+        if (missing) visibilityGroup = BossBarVisibility.ForOwnedBar(Ui.gameObject);
+        var previous = BossBarVisibility.Apply(visibilityGroup, alpha, isAdditional);
 #if BOSS_BAR_DIAGNOSTICS
-        if (!reportedDrift && (!visibilityGroup || !visibilityGroup.enabled || visibilityGroup.alpha != requestedAlpha))
+        if (!reportedDrift && (missing || !previous.Enabled || previous.Alpha != requestedAlpha))
         {
             reportedDrift = true;
-            BossBarTrace.Event(FormattableString.Invariant($"visibility-changed target={targetId} ui={Ui.GetInstanceID()} expected={requestedAlpha:F2} actual={BossBarTrace.Group(visibilityGroup)} restoring={alpha:F2}"), important: true);
+            BossBarTrace.Event(FormattableString.Invariant($"visibility-changed target={targetId} ui={Ui.GetInstanceID()} expected={requestedAlpha:F2} actual={previous.Alpha:F2} enabled={previous.Enabled} missing={missing} restoring={alpha:F2}"), important: true);
         }
-#endif
-        if (!visibilityGroup) visibilityGroup = BossBarVisibility.ForOwnedBar(Ui.gameObject);
-        visibilityGroup = BossBarVisibility.Maintain(Ui.gameObject, visibilityGroup, alpha, isAdditional);
-#if BOSS_BAR_DIAGNOSTICS
         requestedAlpha = alpha;
 #endif
     }
@@ -220,6 +247,14 @@ internal sealed partial class NativeBossBar : IDisposable
     private Bloon ResolveTarget(out UnityToSimulation bridge)
     {
         bridge = null;
+        if (resuming && !disposed && resolvedAt.Frame == Time.frameCount &&
+            resolvedBridge != null && !resolvedBridge.WasCollected)
+        {
+            // The bridge lookup is reusable, but Update can change the model.
+            if (!BossRoster.IsActiveBoss(resolvedTarget) || resolvedTarget.Id.Raw != targetId) return null;
+            bridge = resolvedBridge;
+            return resolvedTarget;
+        }
         if (disposed || !game || !BossRoster.IsActiveBoss(target)) return null;
 
         var id = target.Id;
@@ -236,6 +271,7 @@ internal sealed partial class NativeBossBar : IDisposable
                 targetInBridge = null;
             var registered = bridge.GetBloonFromId(id);
             resolvedTarget = registered?.Pointer == target.Pointer ? registered : null;
+            resolvedBridge = bridge;
             resolvedAt = context;
         }
         return resolvedTarget;
@@ -244,9 +280,14 @@ internal sealed partial class NativeBossBar : IDisposable
     private void Unbind(BossUI ui)
     {
         Ui = null;
+        root = null;
+        resolvedBridge = null;
+        resolvedTarget = null;
+        resolvedAt = default;
         parked = false;
         nativePose = null;
-        hiddenMetrics.Clear();
+        timers.Clear();
+        hiddenScores.Clear();
         visibilityGroup = null;
         targetInBridge = null;
         if (initialization != null)
@@ -255,9 +296,8 @@ internal sealed partial class NativeBossBar : IDisposable
             initialization = null;
         }
 
+        heals.Untrack();
         if (ui is null || ui.WasCollected) return;
-
-        BossHealAnimation.Untrack(ui);
 #if BOSS_BAR_DIAGNOSTICS
         if (ui) BossBarTrace.Event($"unbind target={targetId} ui={ui.GetInstanceID()} disposed={disposed}");
 #endif
@@ -301,30 +341,24 @@ internal sealed partial class NativeBossBar : IDisposable
         return remaining?.Pointer == callbacks.Pointer ? callbacks : remaining?.Cast<T>();
     }
 
-    private void HideMatchMetrics()
+    private void HideScores()
     {
-        // These indicators belong to the match or the primary boss, not to an extra health bar.
-        Hide(Ui.bossTimerObj);
-        Hide(Ui.bossSmallTimerObj);
-        Hide(Ui.bossPenaltyTimerObj);
         Hide(Ui.leastCashUsedObj);
         Hide(Ui.leastTiersUsedObj);
-        if (Ui.bossLeaderboardScorePanel)
-        {
-            Hide(Ui.bossLeaderboardScorePanel.gameObject);
-        }
+        var panel = Ui.bossLeaderboardScorePanel;
+        if (panel) Hide(panel.gameObject);
     }
 
     private void Hide(GameObject node)
     {
         if (node && node.activeSelf)
         {
-            hiddenMetrics.Add(node);
+            hiddenScores.Add(node);
             node.SetActive(false);
         }
     }
 
-    private static bool UseOriginalTarget(BossUI ui, ref Bloon result)
+    internal static bool UseOriginalTarget(BossUI ui, ref Bloon result)
     {
         if (!OwnedBars.TryGetValue(ui.GetInstanceID(), out var bar))
         {
@@ -379,9 +413,9 @@ internal sealed partial class NativeBossBar : IDisposable
     }
 
     [HarmonyPatch(typeof(BossUI), nameof(BossUI.OnDestroy))]
-    private static class NativeBarDestroyedPatch
+    internal static class NativeBarDestroyedPatch
     {
-        private static void Prefix(BossUI __instance)
+        internal static void Prefix(BossUI __instance)
         {
             BossBarsPlusMod.ForgetCandidate(__instance);
             if (OwnedBars.TryGetValue(__instance.GetInstanceID(), out var bar) && bar.Ui == __instance)
@@ -391,6 +425,6 @@ internal sealed partial class NativeBossBar : IDisposable
             }
         }
 
-        private static void Postfix(BossUI __instance) => OwnedBars.Remove(__instance.GetInstanceID());
+        internal static void Postfix(BossUI __instance) => OwnedBars.Remove(__instance.GetInstanceID());
     }
 }

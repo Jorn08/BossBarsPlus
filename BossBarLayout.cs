@@ -109,30 +109,80 @@ internal static class BossBarLayout
         currentScale == 0 ? 0 : distance * (originalScale / currentScale) * (1 - size);
 }
 
-// Keep normal openings atomic, but never let a stalled prefab block healthy bars.
+// The button and bars follow the live HUD. Pagination uses the resting track
+// position so sliding the HUD off screen does not create extra rows.
+internal sealed class BossBarControlLayout
+{
+    internal const float ButtonRadius = 19;
+    private const float ButtonGap = 14;
+    private const float TrackWidth = 12;
+
+    internal readonly record struct Placement(bool Open, float X, float Y, float Scale,
+        float TrackX, float TrackY, float Width, float Height);
+
+    private Placement? previous;
+    private float? topInset;
+    private float lastY = float.NaN;
+    internal void Reset() => previous = null;
+
+    internal int ExtraRows(float y, float minY, float maxY, float scale, float rowHeight, float step)
+    {
+        // The first sample can be taken partway through an entrance animation.
+        // Accept a settled on-screen position, never an off-screen plateau.
+        var half = rowHeight * 0.5f;
+        if (y >= minY + half && y <= maxY - half && (!topInset.HasValue || lastY == y))
+            topInset = (maxY - y) / scale;
+        lastY = y;
+        var inset = topInset * scale ?? half;
+        var availableHeight = maxY - minY - inset - half - 16 * scale;
+        return System.Math.Max(0, (int)System.Math.Floor(availableHeight / step));
+    }
+
+    internal bool TryPosition(bool open, int columns, float rightEdge, float y, float scale,
+        float minX, float maxX, float step, int capacity, out Placement position)
+    {
+        position = default;
+        if (scale <= 0) return false;
+        var beside = capacity == 0 && columns == 2;
+        var offset = beside ? ButtonRadius + 10 : 0;
+        var rightMargin = 8 + System.Math.Max(ButtonRadius, offset + TrackWidth / 2);
+        var left = minX + ButtonRadius * scale;
+        var right = System.Math.Max(left, maxX - rightMargin * scale);
+        var x = System.Math.Clamp(rightEdge + (ButtonRadius + ButtonGap) * scale, left, right);
+        var trackY = beside ? y + step / 2 : y - System.Math.Max(step / 2, (ButtonRadius + 4) * scale);
+        position = new Placement(open, x, y, scale, x + offset * scale, trackY,
+            TrackWidth * scale, beside ? step : capacity * step);
+        if (previous == position) return false;
+        previous = position;
+        return true;
+    }
+}
+
+// Cold openings and page switches wait briefly for a complete page.
 internal sealed class BossBarPageGate
 {
     private const float MaxWaitSeconds = 0.35f;
-    private float? waitingSince;
+    private float? deadline;
 
     internal bool Waiting { get; private set; }
 
-    public bool CanShow(bool requested, int prepared, int required, float now)
+    public bool CanShow(bool requested, int prepared, int required, float now, bool opening = false)
     {
         if (!requested || required == 0 || prepared == required)
         {
             Reset();
             return requested && prepared > 0;
         }
-        waitingSince ??= now;
-        // Expire the old page even if every requested extra failed.
-        Waiting = now - waitingSince.Value < MaxWaitSeconds;
+        // On a warm opening there is no previous grid to preserve. Keep this
+        // deadline expired so each replacement can join as soon as it is safe.
+        deadline ??= opening && prepared > 0 ? now : now + MaxWaitSeconds;
+        Waiting = now < deadline.Value;
         return !Waiting;
     }
 
     public void Reset()
     {
-        waitingSince = null;
+        deadline = null;
         Waiting = false;
     }
 }

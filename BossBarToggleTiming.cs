@@ -8,13 +8,11 @@ namespace BossBarsPlus;
 // work since the previous boundary. Skipped phases stay at zero.
 internal sealed class BossBarToggleTiming
 {
-    internal enum Stage { Check, Scan, FindUi, Primary, Measure, Page, Layout, Park, Place }
+    internal enum Stage { Check, Scan, FindUi, Primary, Measure, Page, Resume, Layout, Park, Place }
 
     private readonly long[] ticks = new long[(int)Stage.Place + 1];
     private readonly long start;
     private long previous;
-    private long resumeTicks;
-    private int resumed;
     private readonly bool wasReady;
 
     public BossBarToggleTiming(bool wasReady)
@@ -24,20 +22,25 @@ internal sealed class BossBarToggleTiming
     }
 
     internal bool Discovery { get; set; }
+    private int resumed;
+    internal int Retiring { get; set; }
     internal string Scan { get; set; } = "idle";
+
+    // Promotion and track recovery can resume a bar before the layout pass.
+    // Subtract that time from the enclosing stage so it is only charged once.
+    internal void RecordResume(long started)
+    {
+        var elapsed = Stopwatch.GetTimestamp() - started;
+        resumed++;
+        ticks[(int)Stage.Resume] += elapsed;
+        previous += elapsed;
+    }
 
     internal void End(Stage stage)
     {
         var now = Stopwatch.GetTimestamp();
         ticks[(int)stage] = now - previous;
         previous = now;
-    }
-
-    // Resume is nested in Place. Subtract it so all reported phases add up.
-    internal void RecordResume(long since)
-    {
-        resumeTicks += Stopwatch.GetTimestamp() - since;
-        resumed++;
     }
 
     private static double Ms(long duration) => duration * 1000d / Stopwatch.Frequency;
@@ -49,6 +52,6 @@ internal sealed class BossBarToggleTiming
         Invariant($" findUiMs={Elapsed(Stage.FindUi):F2} primaryMs={Elapsed(Stage.Primary):F2}") +
         Invariant($" measureMs={Elapsed(Stage.Measure):F2} pageMs={Elapsed(Stage.Page):F2}") +
         Invariant($" layoutMs={Elapsed(Stage.Layout):F2} parkMs={Elapsed(Stage.Park):F2}") +
-        Invariant($" resumed={resumed} resumeMs={Ms(resumeTicks):F2} placeMs={Ms(ticks[(int)Stage.Place] - resumeTicks):F2}");
+        Invariant($" resumed={resumed} resumeMs={Elapsed(Stage.Resume):F2} placeMs={Elapsed(Stage.Place):F2} retiring={Retiring}");
 }
 #endif

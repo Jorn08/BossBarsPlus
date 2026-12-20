@@ -3,7 +3,7 @@
     <TargetFramework>net6.0</TargetFramework>
     <LangVersion>10.0</LangVersion>
     <DefineConstants Condition="'$(Configuration)' == 'Debug' and '$(BossBarDiagnostics)' == 'true'">$(DefineConstants);BOSS_BAR_DIAGNOSTICS</DefineConstants>
-    <Version>1.3.1</Version>
+    <Version>1.3.2</Version>
     <AssemblyTitle>Boss Bars+</AssemblyTitle>
     <Product>Boss Bars+</Product>
     <BloonsTD6 Condition="'$(BloonsTD6)' == ''">$(MSBuildProgramFiles32)\Steam\steamapps\common\BloonsTD6</BloonsTD6>

@@ -40,13 +40,14 @@ internal sealed class BossBarTransform
         }
 
         var track = mainBar.hpBarImg.rectTransform;
-        if (track.rect.width <= 0 || track.rect.height <= 0 || scale.x == 0 || scale.y == 0)
+        var rect = track.rect;
+        if (rect.width <= 0 || rect.height <= 0 || scale.x == 0 || scale.y == 0)
         {
             Restore();
             return Vector3.zero;
         }
 
-        var distance = bar.parent.InverseTransformPoint(track.TransformPoint(track.rect.center)) - bar.localPosition;
+        var distance = bar.parent.InverseTransformPoint(track.TransformPoint(rect.center)) - bar.localPosition;
         scaledBar = bar;
         appliedScale = new Vector3(originalScale.x * size, originalScale.y * size, originalScale.z);
         appliedPosition = originalPosition + new Vector3(

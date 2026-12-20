@@ -48,34 +48,57 @@ internal sealed class BossBarMotion
     private readonly List<uint> lastOrder = new();
     private Dictionary<uint, Slide> slides = new();
     private Dictionary<uint, Slide> next = new();
-    private Slide button;
+    private readonly List<(uint Id, int Priority, Point Position)> obstacles = new();
+    private float sampledAt = float.NaN;
+    private Slide button, leader;
     private int columns;
 
     internal Point Position(uint id, float now) => slides[id].At(now);
-    internal float Visibility(uint id, float now)
+    internal float Visibility(uint id, float now) => Sample(id, now).Alpha;
+
+    internal (Point Position, float Alpha) Sample(uint id, float now)
     {
         var slide = slides[id];
-        var priority = slide.Priority(now);
-        var alpha = slide.Visibility(now);
-        if (priority == 0 || alpha == 0) return alpha;
-
-        // Protect stationary neighbours, then advancing bars, then yielding
-        // ones. A new row waits for the previous occupant to leave its cell.
-        // Compare actual positions, including interrupted and multi-row moves.
         var here = slide.At(now);
-        foreach (var (otherId, other) in slides)
+        // The first bar carries the native timer. Even a stationary row must
+        // yield to it, but never needs to check the rest of the grid.
+        if (id == lastOrder[0]) return (here, 1);
+        var priority = slide.Priority(now);
+        if (priority == 0)
+            return (here, leader.Priority(now) == 0 ? 1 : Clearance(here, leader.At(now)));
+        var alpha = slide.Visibility(now);
+        if (alpha == 0) return (here, 0);
+
+        // Only moving rows need collision checks. Sample their neighbours once
+        // per frame, even when a large part of the grid changes rank together.
+        if (sampledAt != now)
         {
-            var otherPriority = other.Priority(now);
-            if (otherPriority > priority || (otherPriority == priority && otherId >= id) ||
-                other.Visibility(now) == 0) continue;
-            var there = other.At(now);
-            var separation = Math.Max(Math.Abs(here.X - there.X), Math.Abs(here.Row - there.Row));
-            if (separation >= 1) continue;
-            alpha = Math.Min(alpha, Slide.Ease((separation - 0.9f) / 0.1f));
+            obstacles.Clear();
+            obstacles.Add((lastOrder[0], -1, leader.At(now)));
+            foreach (var (otherId, other) in slides)
+                if (otherId != lastOrder[0] && other.Visibility(now) != 0)
+                    obstacles.Add((otherId, other.Priority(now), other.At(now)));
+            sampledAt = now;
+        }
+
+        // After the leader, protect stationary neighbours, then advancing bars,
+        // then yielding ones. New arrivals wait for an unoccupied cell.
+        // Compare actual positions, including interrupted and multi-row moves.
+        foreach (var (otherId, otherPriority, there) in obstacles)
+        {
+            if (otherPriority > priority || (otherPriority == priority && otherId >= id)) continue;
+            alpha = Math.Min(alpha, Clearance(here, there));
             if (alpha == 0) break;
         }
-        return alpha;
+        return (here, alpha);
     }
+
+    private static float Clearance(Point here, Point there)
+    {
+        var separation = Math.Max(Math.Abs(here.X - there.X), Math.Abs(here.Row - there.Row));
+        return separation >= 1 ? 1 : Slide.Ease((separation - 0.9f) / 0.1f);
+    }
+
     internal float ButtonOffset(float now) => button.At(now).X;
     internal int Cell(uint id) => lastOrder.IndexOf(id);
 
@@ -83,6 +106,7 @@ internal sealed class BossBarMotion
     {
         lastOrder.Clear();
         slides.Clear();
+        sampledAt = float.NaN;
         button = default;
         columns = 0;
     }
@@ -106,7 +130,6 @@ internal sealed class BossBarMotion
         var center = width == 2 ? 0.5f : 0f;
         button = Transition(button, new Point(center, 0), now, animate);
         next.Clear();
-        var hasSteadyOrAdvancingBar = false;
         for (var slot = 0; slot < visible.Count; slot++)
         {
             var id = visible[slot];
@@ -129,16 +152,10 @@ internal sealed class BossBarMotion
                 slide = slide with { Yield = oldSlot < slot, Wrap = wrap };
             }
             next[id] = slide;
-            hasSteadyOrAdvancingBar |= slide.Priority(now) <= 1;
         }
-        // A newly arriving leader can push every survivor backwards. In that
-        // case all existing bars fade together, so give the leader precedence.
-        if (!hasSteadyOrAdvancingBar)
-        {
-            var leader = visible[0];
-            next[leader] = next[leader] with { Arriving = false, Yield = false, Wrap = false };
-        }
+        leader = next[visible[0]];
         (slides, next) = (next, slides);
+        sampledAt = float.NaN;
         lastOrder.Clear();
         lastOrder.AddRange(visible);
         columns = width;

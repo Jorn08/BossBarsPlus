@@ -12,8 +12,7 @@ namespace BossBarsPlus;
 
 internal sealed class BossBarControls : IDisposable
 {
-    private const float ButtonRadius = 19;
-    private const float ButtonGap = 14;
+    private readonly BossBarControlLayout layout = new();
     private static readonly Color LightBlue = new Color32(97, 187, 255, 255);
     private static readonly Color TrackBlue = new Color32(25, 55, 90, 245);
 
@@ -35,7 +34,7 @@ internal sealed class BossBarControls : IDisposable
         if (insideBar) root.gameObject.AddComponent<CanvasGroup>().ignoreParentGroups = true;
 
         button = panel.AddPanel(new Info("Boss toggle position")).RectTransform;
-        var nativeButton = button.gameObject.AddButton(new Info("Toggle additional bosses", 2 * ButtonRadius),
+        var nativeButton = button.gameObject.AddButton(new Info("Toggle additional bosses", 2 * BossBarControlLayout.ButtonRadius),
             VanillaSprites.BlueBtnCircleSmall, onToggle);
         ToggleButton = nativeButton.Button;
         var icon = nativeButton.AddImage(new Info("Arrow", 19f), VanillaSprites.NextArrowSmall);
@@ -67,6 +66,7 @@ internal sealed class BossBarControls : IDisposable
 
     public void SetVisible(bool visible)
     {
+        if (!visible) layout.Reset();
         if (root && root.gameObject.activeSelf != visible) root.gameObject.SetActive(visible);
     }
 
@@ -84,17 +84,17 @@ internal sealed class BossBarControls : IDisposable
         var nativeRect = track.rect;
         right = root.InverseTransformPoint(track.TransformPoint(new Vector3(nativeRect.xMax, nativeRect.center.y)) + centerCorrection);
 
-        var portraitHeight = primary.bossImg ? HeightInCanvas(primary.bossImg.rectTransform) : 0;
+        var image = primary.bossImg;
+        var portrait = image ? image.rectTransform : null;
+        var portraitHeight = portrait ? HeightInCanvas(portrait) : 0;
         var rowHeight = Mathf.Max(portraitHeight, 2.5f * HeightInCanvas(track));
         step = Mathf.Max(rowHeight + 10 * scale * barSize, 76 * scale * barSize);
-        var availableHeight = right.y - bounds.yMin - (rowHeight * 0.5f + 16 * scale);
-        capacity = Mathf.Max(0, Mathf.FloorToInt(availableHeight / step));
+        capacity = layout.ExtraRows(right.y, bounds.yMin, bounds.yMax, scale, rowHeight, step);
         var center = root.InverseTransformPoint(track.TransformPoint(nativeRect.center) + centerCorrection);
         var halfWidth = Mathf.Abs(right.x - center.x);
         var extent = halfWidth + rowHeight;
-        if (primary.bossImg)
+        if (portrait)
         {
-            var portrait = primary.bossImg.rectTransform;
             var left = root.InverseTransformPoint(portrait.TransformPoint(portrait.rect.min) + centerCorrection);
             extent = Mathf.Max(extent, center.x - left.x);
         }
@@ -107,19 +107,14 @@ internal sealed class BossBarControls : IDisposable
 
     public void Position(bool open, int columns, float buttonOffset)
     {
-        if (scale <= 0) return;
         var bounds = root.rect;
-        arrow.localEulerAngles = new Vector3(0, 0, open ? -180 : -90);
-        var rightEdge = right.x + pitch * buttonOffset;
-        var x = Mathf.Clamp(rightEdge + (ButtonRadius + ButtonGap) * scale,
-            bounds.xMin + ButtonRadius * scale, bounds.xMax - (ButtonRadius + 8) * scale);
-        button.anchoredPosition = new Vector2(x, right.y);
-        button.localScale = new Vector3(scale, scale, 1);
-        var singleRow = capacity == 0 && columns == 2;
-        scrollTrack.anchoredPosition = singleRow
-            ? new Vector2(x + (ButtonRadius + 10) * scale, right.y + step * 0.5f)
-            : new Vector2(x, right.y - Mathf.Max(step * 0.5f, (ButtonRadius + 4) * scale));
-        scrollTrack.sizeDelta = new Vector2(12 * scale, singleRow ? step : capacity * step);
+        if (!layout.TryPosition(open, columns, right.x + pitch * buttonOffset, right.y,
+                scale, bounds.xMin, bounds.xMax, step, capacity, out var p)) return;
+        arrow.localEulerAngles = new Vector3(0, 0, p.Open ? -180 : -90);
+        button.anchoredPosition = new Vector2(p.X, p.Y);
+        button.localScale = new Vector3(p.Scale, p.Scale, 1);
+        scrollTrack.anchoredPosition = new Vector2(p.TrackX, p.TrackY);
+        scrollTrack.sizeDelta = new Vector2(p.Width, p.Height);
     }
 
     public void SetScrollRange(int lastStart, int start, int visibleCount, int count)

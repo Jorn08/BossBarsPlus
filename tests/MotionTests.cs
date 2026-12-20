@@ -7,6 +7,18 @@ internal static class MotionTests
 {
     internal static void Run()
     {
+        Expect("a new order in the same frame invalidates the sampled neighbours", () =>
+        {
+            var motion = new BossBarMotion();
+            motion.Update(new() { 1, 2, 3, 4 }, 1, 0);
+            motion.Update(new() { 1, 4, 3, 2 }, 1, 1);
+            var now = 1 + BossBarMotion.Duration / 2;
+            Check(motion.Sample(4, now).Alpha == 0);
+            // Both neighbours disappear while 4 is crossing the third cell.
+            motion.Update(new() { 1, 4 }, 1, now);
+            Check(motion.Sample(4, now).Alpha == 1);
+        });
+
         Expect("a same-count overtake animates the new leader first and respects the new order", () =>
         {
             var motion = new BossBarMotion();
@@ -56,6 +68,8 @@ internal static class MotionTests
                 var width = visible.Count > 1 && scan % 10 < 8 ? 2 : 1;
                 var now = 0.2f * scan;
                 motion.Update(visible, width, now);
+                Check(motion.Visibility(visible[0], now) == 1);
+                Check(motion.Visibility(visible[0], now + BossBarMotion.Duration / 2) == 1);
                 for (var i = 0; i < visible.Count; i++)
                 {
                     var id = visible[i];
@@ -171,7 +185,7 @@ internal static class MotionTests
                 for (var frame = 0; frame <= 100; frame++)
                 {
                     var now = 1 + BossBarMotion.Duration * frame / 100;
-                    Check(after.Exists(id => motion.Visibility(id, now) >= 0.99f));
+                    Check(motion.Visibility(after[0], now) == 1);
                     foreach (var a in after)
                     foreach (var b in after)
                     {

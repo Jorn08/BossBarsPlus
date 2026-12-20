@@ -23,7 +23,29 @@ namespace UnityEngine
         public bool WasCollected => false;
         public bool destroyed { get => instance.isDestroyed; set => instance.isDestroyed = value; }
         public static implicit operator bool(Object obj) => obj != null && !obj.destroyed;
-        public static void Destroy(Object obj) => obj.destroyed = true;
+        private static readonly List<Object> pending = new();
+        public static void Destroy(Object obj)
+        {
+            if (obj) pending.Add(obj);
+        }
+        public static void EndFrame()
+        {
+            // Harmony normally runs the ownership cleanup around OnDestroy.
+            // Its callbacks can schedule additional objects for destruction.
+            for (var i = 0; i < pending.Count; i++)
+            {
+                var obj = pending[i];
+                if (obj.destroyed) continue;
+                if (obj is GameObject go && go.TryGetComponent<BossUI>(out var ui))
+                {
+                    BossBarsPlus.NativeBossBar.NativeBarDestroyedPatch.Prefix(ui);
+                    ui.OnDestroy();
+                    BossBarsPlus.NativeBossBar.NativeBarDestroyedPatch.Postfix(ui);
+                }
+                obj.destroyed = true;
+            }
+            pending.Clear();
+        }
         public static int SceneSearches;
         public static T[] FindObjectsByType<T>(FindObjectsInactive _, FindObjectsSortMode __)
         {
@@ -40,7 +62,7 @@ namespace UnityEngine
     public sealed class GameObject : Object
     {
         private readonly GameObject native;
-        private readonly Dictionary<Type, Object> components = new();
+        private readonly List<Object> components = new();
         public GameObject() => native = this;
         public GameObject(GameObject source) : base(source)
         {
@@ -50,17 +72,33 @@ namespace UnityEngine
         public string name;
         public Scene scene = new(true);
         private bool active = true;
+        public GameObject Parent;
+        public float EffectiveAlpha
+        {
+            get
+            {
+                if (!this || !activeSelf) return 0;
+                var alpha = native.Parent?.EffectiveAlpha ?? 1f;
+                foreach (var item in components)
+                    if (item is CanvasGroup group && group && group.enabled) alpha *= group.alpha;
+                return alpha;
+            }
+        }
         public bool activeSelf => native.active;
         public void SetActive(bool value) => native.active = value;
-        public T GetComponent<T>() where T : Object =>
-            components.TryGetValue(typeof(T), out var value) && value ? (T)value : null;
+        public T GetComponent<T>() where T : Object
+        {
+            foreach (var item in components)
+                if (item is T value && value) return value;
+            return null;
+        }
         public bool TryGetComponent<T>(out T value) where T : Object => value = GetComponent<T>();
         public T AddComponent<T>() where T : Object, new()
         {
-            if (GetComponent<T>() || !native) return null;
+            if (!native) return null;
             var component = new T();
             if (component is Behaviour behaviour) behaviour.gameObject = native;
-            components[typeof(T)] = component;
+            components.Add(component);
             return component;
         }
     }
@@ -78,7 +116,13 @@ namespace UnityEngine
 
     public sealed class CanvasGroup : Behaviour
     {
-        public float alpha = 1;
+        private float opacity = 1;
+        public int AlphaReads;
+        public float alpha
+        {
+            get { AlphaReads++; return opacity; }
+            set => opacity = value;
+        }
         public bool blocksRaycasts = true;
         public bool interactable = true;
     }

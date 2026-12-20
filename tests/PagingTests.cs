@@ -112,15 +112,28 @@ internal static class PagingTests
             Check(BossBarLayout.RankAt(1, page.Stride * page.LastStart) == 3);
         });
 
-        Expect("opening commits a complete page without partial frames", () =>
+        Expect("a cold opening waits for a complete page without partial frames", () =>
         {
             var gate = new BossBarPageGate();
             for (var ready = 0; ready < 23; ready++)
             {
-                Check(!gate.CanShow(true, ready, 23, ready * 0.01f));
+                Check(!gate.CanShow(true, ready, 23, ready * 0.01f, opening: ready == 0));
             }
             Check(gate.CanShow(true, 23, 23, 0.23f));
             Check(!gate.CanShow(true, 0, 0, 0.24f));
+        });
+
+        Expect("a warm opening fills incrementally until completion or collapse", () =>
+        {
+            var gate = new BossBarPageGate();
+            Check(gate.CanShow(true, 27, 29, 1, opening: true) && !gate.Waiting);
+            Check(gate.CanShow(true, 28, 29, 1.01f));
+            Check(gate.CanShow(true, 29, 29, 1.02f));
+            Check(!gate.CanShow(true, 28, 29, 1.03f) && gate.Waiting);
+            Check(!gate.CanShow(false, 28, 29, 1.04f));
+            Check(gate.CanShow(true, 28, 29, 1.05f, opening: true));
+            Check(!gate.CanShow(false, 0, 29, 1.06f));
+            Check(!gate.CanShow(true, 0, 29, 1.07f, opening: true) && gate.Waiting);
         });
 
         Expect("a prepared page closes and reopens immediately", () =>
@@ -143,6 +156,16 @@ internal static class PagingTests
             Check(!gate.CanShow(false, 1, 3, 4));
             Check(!gate.CanShow(true, 1, 3, 5));
             Check(gate.CanShow(true, 0, 3, 6));
+        });
+
+        Expect("the resting track keeps its inset while the viewport and bar size change", () =>
+        {
+            var layout = new BossBarControlLayout();
+            Check(layout.ExtraRows(420, -540, 540, 1, 80, 90) == 10);
+            Check(layout.ExtraRows(1420, -540, 540, 1, 80, 90) == 10);
+            Check(layout.ExtraRows(1420, -450, 450, 1, 80, 90) == 8);
+            Check(layout.ExtraRows(210, -270, 270, 0.5f, 40, 45) == 10);
+            Check(layout.ExtraRows(210, -270, 270, 0.5f, 80, 90) == 4);
         });
 
         Expect("compact bars need enough space on both sides for two columns", () =>

@@ -45,7 +45,8 @@ namespace Il2CppAssets.Scripts.Unity.Bridge
     public class UnityToSimulation : UnityEngine.Object
     {
         public readonly List<Bloon> Bosses = new();
-        public UnityToSimulation Simulation => this;
+        public int SimulationReads;
+        public UnityToSimulation Simulation { get { SimulationReads++; return this; } }
         public bool IsDestroyed => false;
         public int Lookups;
         public Bloon GetBloonFromId(ObjectId id)
@@ -66,14 +67,26 @@ namespace Il2CppAssets.Scripts.Unity.UI_New.InGame.Races
     public class BossUI : Behaviour
     {
         public static BossUI Original;
-        public Bloon TargetBloon;
+        private Bloon target;
+        public int TargetReads;
+        public Bloon TargetBloon
+        {
+            get { TargetReads++; return target; }
+            set => target = value;
+        }
         public ObjectId shownBossId;
         public bool showingBossUI = true;
         public Behaviour healthGainAnimator = new();
         public int HealAmount;
         public void OnTargetHealed(int amount) => HealAmount += amount;
         public bool showingNoBossUI => noBossObj.activeSelf;
-        public Image hpBarImg = new();
+        private Image health = new();
+        public int ImageReads;
+        public Image hpBarImg
+        {
+            get { ImageReads++; return health; }
+            set => health = value;
+        }
         public GameObject noBossObj = new();
         public GameObject bossTimerObj, bossSmallTimerObj, bossPenaltyTimerObj, leastCashUsedObj, leastTiersUsedObj;
         public Behaviour bossLeaderboardScorePanel;
@@ -84,7 +97,12 @@ namespace Il2CppAssets.Scripts.Unity.UI_New.InGame.Races
         public void FollowedBoss() { }
         public void Awake() { }
         public void OnDestroy() { }
-        public void Update() => noBossObj.SetActive(true); // Native code can reset the placeholder on resume.
+        public Action DuringUpdate;
+        public void Update()
+        {
+            noBossObj.SetActive(true); // Native code can reset the placeholder on resume.
+            DuringUpdate?.Invoke();
+        }
         public BloonToSimulation TargetBloonTTS => null;
     }
 }

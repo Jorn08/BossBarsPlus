@@ -28,6 +28,7 @@ public sealed partial class BossBarsPlusMod : BloonsTD6Mod
     private BossSortMode sortMode;
     private readonly BossBarPage grid = new();
     private readonly BossBarTransform mainTransform = new();
+    private readonly BossBarTimerMask mainTimers = new();
     private InGame currentGame;
     private NativeBossBar fallbackBar;
     private BossUI mainBar;
@@ -86,19 +87,22 @@ public sealed partial class BossBarsPlusMod : BloonsTD6Mod
         // surviving bars. Do not wait for the next periodic scan.
         var target = mainBar ? mainBar.TargetBloon : null;
         var samePrimary = IsActiveBoss(target) && listedPrimaryId == target.Id.Raw;
-        var lostLeader = !expanded && grid.Displayed.Count > 0 && !grid.Displayed[0].CanPromote;
-        // A pending replacement does not invalidate the sorted roster. Check
-        // live targets in grid.Prepare and defer only a routine refresh, once.
-        var urgent = (listedPrimaryId.HasValue && !samePrimary) || lostLeader ||
+        // Re-rank before applying a scroll offset, or it can skip the next leader.
+        var lostLeader = grid.LostLeader;
+        var primaryChanged = listedPrimaryId.HasValue && !samePrimary;
+        var urgent = primaryChanged || lostLeader ||
             (!mainBar && fallbackBar?.Ui) || sortMode != (BossSortMode)BossBarSorting;
         var due = now >= nextRefresh;
-        scanDeferred = due && !urgent && toggled && !scanDeferred && roster.Active.Count > 1 && samePrimary;
+        // Never defer two frames in succession, even on consecutive deaths.
+        var canDefer = !scanDeferred && roster.Active.Count > 1;
+        var deferForToggle = toggled && (urgent ? !expanded : due);
+        scanDeferred = canDefer && samePrimary && (lostLeader || deferForToggle);
         var refresh = urgent || (due && !scanDeferred);
         TraceScan(urgent, due);
         if (refresh)
         {
-            nextRefresh = now + RefreshSeconds;
-            RefreshBosses(game);
+            nextRefresh = scanDeferred ? 0 : now + RefreshSeconds;
+            RefreshBosses(game, primaryChanged && canDefer);
             target = mainBar ? mainBar.TargetBloon : null;
             if (!IsActiveBoss(target)) listedPrimaryId = null;
         }
@@ -113,15 +117,26 @@ public sealed partial class BossBarsPlusMod : BloonsTD6Mod
             return;
         }
 
-        if (!IsActiveBoss(target) || !mainBar.hpBarImg.isActiveAndEnabled)
+        if (!IsActiveBoss(target))
         {
-            TraceHidden(!mainBar.hpBarImg.isActiveAndEnabled ? "primary HP inactive" : "primary target inactive");
+            TraceHidden("primary target inactive");
             HideControls();
             return;
         }
 
+        var primaryId = target.Id.Raw;
+        if (listedPrimaryId != primaryId && fallbackBar == null) grid.SwitchToNative(primaryId);
+        listedPrimaryId = primaryId;
+        if (!mainBar.hpBarImg.isActiveAndEnabled)
+        {
+            // BTD6 may already have selected a successor before its track is usable.
+            TraceHidden("primary HP inactive");
+            HideControls(preservePage: fallbackBar == null);
+            return;
+        }
+
         TraceAfterPrimary();
-        UpdateGrid(game, target, refresh, opacity, toggled);
+        UpdateGrid(game, primaryId, refresh, opacity, toggled);
     }
 
     public override void OnVictory()
@@ -140,7 +155,7 @@ public sealed partial class BossBarsPlusMod : BloonsTD6Mod
 
     public override void OnDeinitializeMelon() => OnMatchEnd();
 
-    private void RefreshBosses(InGame game)
+    private void RefreshBosses(InGame game, bool tryCachedSuccessor)
     {
         if (sortMode != (BossSortMode)BossBarSorting)
         {
@@ -149,9 +164,32 @@ public sealed partial class BossBarsPlusMod : BloonsTD6Mod
             firstRow = 0;
             TraceEvent($"sort mode={sortMode}");
         }
+        if (scanDeferred)
+        {
+            // Leave spawn notifications queued for the next frame.
+            roster.RefreshRanks(sortMode);
+            TraceAfterScan(false);
+            return;
+        }
         var (standardBar, nativeTarget) = FindOriginalBossBar();
         TraceAfterFindUi();
-        var scanned = roster.Refresh(game, nativeTarget, sortMode, Time.unscaledTime, nextRefresh);
+        var now = Time.unscaledTime;
+        var needsFallback = !standardBar && (fallbackBar == null || !fallbackBar.HasActiveTarget);
+        NativeBossBar successor = null;
+        if (tryCachedSuccessor && (!standardBar || standardBar.hpBarImg.isActiveAndEnabled) &&
+            roster.CanDeferDiscovery(nativeTarget, now))
+        {
+            // Validate and resume the successor before deciding to skip GetBloons.
+            // A stale bridge target or a failed resume must not strand the HUD.
+            roster.RefreshRanks(sortMode);
+            if (needsFallback) successor = PromoteKnownBoss();
+            if (standardBar || successor != null)
+            {
+                scanDeferred = true;
+                nextRefresh = 0;
+            }
+        }
+        var scanned = !scanDeferred && roster.Refresh(game, nativeTarget, sortMode, now, nextRefresh);
         TraceAfterScan(scanned);
         if (roster.Active.Count == 0)
         {
@@ -167,10 +205,9 @@ public sealed partial class BossBarsPlusMod : BloonsTD6Mod
         }
         else
         {
-            if (fallbackBar == null || !fallbackBar.HasActiveTarget)
+            if (needsFallback)
             {
-                var candidates = roster.Active.Select(static entry => entry.Rank.Id);
-                var successor = grid.Promote(candidates);
+                successor ??= PromoteKnownBoss();
                 TracePromotion(successor);
                 fallbackBar?.Dispose();
                 fallbackBar = successor;
@@ -205,13 +242,12 @@ public sealed partial class BossBarsPlusMod : BloonsTD6Mod
             : "controls lost interactive canvas");
     }
 
-    private void UpdateGrid(InGame game, Bloon target, bool refresh, float opacity, bool toggled)
+    private NativeBossBar PromoteKnownBoss() =>
+        grid.Promote(roster.Active.Select(static entry => entry.Rank.Id));
+
+    private void UpdateGrid(InGame game, uint primaryId, bool refresh, float opacity, bool toggled)
     {
         var size = Math.Clamp((int)BossBarSize, MinSize, MaxSize) / 100f;
-        var primaryId = target.Id.Raw;
-        if (listedPrimaryId != primaryId && fallbackBar == null) grid.SwitchToNative(primaryId);
-        listedPrimaryId = primaryId;
-
         var correction = mainTransform.Measure(mainBar, size);
         var layout = controls.Measure(mainBar, size, mainTransform.Measured ? roster.Active.Count : 1, correction);
         var extras = roster.Active.Count - 1;
@@ -220,14 +256,12 @@ public sealed partial class BossBarsPlusMod : BloonsTD6Mod
         firstRow = Math.Clamp(firstRow, 0, lastPageStart);
         var first = firstRow * page.Stride;
         TraceAfterMeasure();
-        // Once the hidden page is ready, only revisit it on refresh or a toggle.
-        if (!NativeBossBar.UnsupportedLoader && (expanded || refresh || !grid.Ready || toggled))
-        {
-            grid.Prepare(game, roster, primaryId, first, page.Capacity + 1, expanded);
-        }
+        var pageUpdated = !NativeBossBar.UnsupportedLoader && grid.RefreshIfNeeded(game, roster, primaryId,
+            first, page.Capacity + 1, page.Stride, expanded, refresh || toggled);
         controls.SetVisible(!NativeBossBar.UnsupportedLoader);
         if (NativeBossBar.UnsupportedLoader)
         {
+            mainTimers.Clear();
             grid.Clear();
             mainTransform.Position(Vector3.zero);
             if (fallbackBar == null) ApplyMainOpacity(opacity);
@@ -236,6 +270,7 @@ public sealed partial class BossBarsPlusMod : BloonsTD6Mod
         }
 
         TraceAfterPage();
+        if (pageUpdated) grid.ResumeDisplayed();
         // Commit the primary, button and every prepared row in the same LateUpdate.
         var now = Time.unscaledTime;
         if (scrolling)
@@ -244,19 +279,24 @@ public sealed partial class BossBarsPlusMod : BloonsTD6Mod
             scrolling = grid.Waiting;
         }
         var anchorVisible = grid.BuildOrder(motionIds, primaryId);
+        // The committed page can differ from the requested order while loading.
+        // The first cell is pinned even when scrolling past the primary boss.
+        var timerOwner = motionIds[0];
+        if (timerOwner == primaryId) mainTimers.Clear();
+        else mainTimers.Hide(mainBar);
         var show = motionIds.Count > 1;
         var changed = motion.Update(motionIds, show ? layout.Columns : 1, now);
         TraceOrder(changed, toggled, primaryId, first);
-        var primary = anchorVisible ? motion.Position(primaryId, now) : default;
+        var (primary, primaryVisibility) = anchorVisible ? motion.Sample(primaryId, now) : default;
         controls.Position(expanded, layout.Columns, motion.ButtonOffset(now));
         controls.SetScrollRange(BossBarLayout.ScrollRange(expanded, page.Capacity, lastPageStart),
             firstRow, page.Capacity, extras);
         mainTransform.Position(layout.Across * primary.X + layout.Down * primary.Row);
-        var anchorOpacity = anchorVisible ? opacity * motion.Visibility(primaryId, now) : 0;
+        var anchorOpacity = opacity * primaryVisibility;
         if (fallbackBar != null) fallbackBar.SetOpacity(anchorOpacity, displaying: anchorVisible && opacity > 0);
         else ApplyMainOpacity(anchorOpacity);
         TraceAfterLayout();
-        grid.ParkHidden();
+        grid.ParkHidden(pageUpdated);
         TraceAfterPark();
         if (grid.Displayed.Count > 0)
         {
@@ -267,13 +307,10 @@ public sealed partial class BossBarsPlusMod : BloonsTD6Mod
             for (var i = 0; i < grid.Displayed.Count; i++)
             {
                 var bar = grid.Displayed[i];
-                var point = motion.Position(bar.TargetId, now);
+                var (point, visibility) = motion.Sample(bar.TargetId, now);
                 bar.Place(origin + layout.Across * point.X + layout.Down * point.Row, scale,
-                    opacity, motion.Visibility(bar.TargetId, now),
-#if BOSS_BAR_DIAGNOSTICS
-                    trace.Timing,
-#endif
-                    showMetrics: !anchorVisible && i == 0);
+                    opacity, visibility,
+                    showTimer: bar.TargetId == timerOwner, showScores: !anchorVisible && i == 0);
             }
         }
         TraceLayout(primaryId, layout.Columns);
@@ -366,14 +403,16 @@ public sealed partial class BossBarsPlusMod : BloonsTD6Mod
         firstRow = row;
     }
 
-    private void HideControls()
+    private void HideControls(bool preservePage = false)
     {
         motion.Reset();
+        mainTimers.Clear();
         scrolling = false;
         mainTransform.Restore();
         controls?.SetVisible(false);
         fallbackBar?.SetOpacity(0);
-        grid.Clear();
+        if (preservePage) grid.Suspend();
+        else grid.Clear();
     }
 
     private void ResetMatch(bool enteringGame = false)
